@@ -34,6 +34,7 @@ object PredictionEngine {
         prevWord: String,
         userWords: Map<String, Int>,
         limit: Int = 4,
+        personalVocab: List<String> = emptyList(),
     ): List<String> {
         val lower = currentWord.trim().lowercase()
         if (lower.isEmpty()) {
@@ -52,6 +53,22 @@ object PredictionEngine {
 
         if (lang.id == "hinglish") {
             Languages.hinglishToDevanagari[lower]?.let { push(it, 1200.0) }
+        }
+
+        for (term in personalVocab) {
+            val t = term.trim()
+            val tl = t.lowercase()
+            if (t.isEmpty()) continue
+            when {
+                tl == lower -> push(t, 1300.0)
+                tl.startsWith(lower) -> push(t, 1080.0 - (tl.length - lower.length) * 3)
+                lower.length >= 2 && abs(tl.length - lower.length) <= 2 -> {
+                    val d = levenshtein(lower, tl)
+                    if (d <= if (lower.length <= 4) 1 else 2) {
+                        push(t, 920.0 - d * 100)
+                    }
+                }
+            }
         }
 
         for ((w, count) in userWords) {
@@ -84,6 +101,7 @@ object PredictionEngine {
         rects: List<KeyHitRect>,
         lang: LanguagePack,
         userWords: Map<String, Int>,
+        personalVocab: List<String> = emptyList(),
     ): List<String> {
         if (points.size < 2 || rects.isEmpty()) return emptyList()
         val keyByChar = mutableMapOf<String, KeyHitRect>()
@@ -103,7 +121,7 @@ object PredictionEngine {
             GesturePoint(p1.x + (p2.x - p1.x) * frac, p1.y + (p2.y - p1.y) * frac)
         }
 
-        val pool = (lang.dictionary + userWords.keys).toSet()
+        val pool = (lang.dictionary + userWords.keys + personalVocab.map { it.trim() }.filter { it.isNotEmpty() && !it.contains(" ") }).toSet()
         val matches = mutableListOf<Pair<String, Float>>()
 
         for (rawWord in pool) {

@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
-import { Download, RotateCcw, Shield, Smartphone, Upload, Volume2 } from 'lucide-react';
+import { Download, Mic, RotateCcw, Shield, Smartphone, Upload, Volume2 } from 'lucide-react';
 import { DebugEvent, KeyboardSettings, LongPressSettingsTarget, SoundProfile } from '../types/keyboard';
 import { playKeySound, triggerHaptic } from '../utils/audioHaptics';
+import { FLOW_TONES, VOICE_LANGUAGES } from '../utils/flowEngine';
 
 interface SettingsPanelProps {
   settings: KeyboardSettings;
@@ -116,6 +117,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 ['showToolbar', 'Quick tool strip', 'Emoji, clipboard, fonts, snippets above keys'],
                 ['showToolbarThemeIcon', 'Show Theme icon on toolbar', 'Display quick theme switcher in the top toolbar'],
                 ['showToolbarEmojiIcon', 'Show Emoji icon on toolbar', 'Display emoji drawer icon in the top toolbar'],
+                ['showToolbarMicIcon', 'Show Mic icon on toolbar', 'Display Voice & Flow dictation icon in the top toolbar'],
                 ['keyPopupPreview', 'Key press popup bubble', 'Gboard-style enlarged character preview'],
                 ['showDiagnostics', 'Input diagnostics inspector', 'Show real-time key & gesture latency log'],
               ] as [keyof KeyboardSettings, string, string][]
@@ -295,6 +297,71 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               onChange={(e) => onUpdateSetting('hapticMs', Number(e.target.value))}
               className="w-full accent-blue-600"
             />
+          </section>
+
+          {/* Voice & Quill Flow */}
+          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <Mic className="w-4 h-4 text-blue-600" />
+              Voice Dictation & Flow Cleanup
+            </h2>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {(
+                [
+                  ['voiceSmartCleanup', 'Smart filler & correction cleanup', 'Remove um/uh stutters and resolve self-corrections'],
+                  ['voiceAutoPunctuate', 'Auto-punctuate & capitalize', 'Detect questions, sentences, and spoken commands'],
+                  ['voiceWhisperMode', 'Whisper Mode', 'Longer quiet pauses for soft-spoken environments'],
+                  ['floatingBubbleEnabled', 'Floating dictation bubble', 'Keep a draggable quick-mic overlay on screen'],
+                ] as [keyof KeyboardSettings, string, string][]
+              ).map(([key, title, desc]) => (
+                <label key={key} className="flex items-center justify-between gap-4 py-2.5 cursor-pointer">
+                  <div>
+                    <div className="text-sm font-medium text-slate-900 dark:text-slate-100">{title}</div>
+                    <div className="text-xs text-slate-500">{desc}</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings[key])}
+                    onChange={(e) => onUpdateSetting(key, e.target.checked as never)}
+                    className="w-4 h-4 accent-blue-600 shrink-0"
+                  />
+                </label>
+              ))}
+            </div>
+            <div className="space-y-1.5 pt-1">
+              <div className="text-xs font-medium text-slate-700 dark:text-slate-300">Default dictation & rewrite tone</div>
+              <div className="flex flex-wrap gap-1.5">
+                {FLOW_TONES.map((tone) => (
+                  <button
+                    key={tone.id}
+                    type="button"
+                    onClick={() => onUpdateSetting('flowTone', tone.id)}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border whitespace-nowrap shrink-0 ${
+                      settings.flowTone === tone.id
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {tone.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="block text-xs">
+              <span className="block mb-1 text-slate-700 dark:text-slate-300">Voice recognition language</span>
+              <select
+                value={settings.voiceLanguage}
+                onChange={(e) => onUpdateSetting('voiceLanguage', e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+              >
+                <option value="auto">Auto (follow active keyboard language)</option>
+                {VOICE_LANGUAGES.map((vl) => (
+                  <option key={vl.code} value={vl.code}>
+                    {vl.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </section>
 
           {/* Privacy & Backup */}

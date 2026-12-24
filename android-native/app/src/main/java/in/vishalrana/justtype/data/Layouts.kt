@@ -160,6 +160,50 @@ object BuiltInLayouts {
                 ),
             ),
         ),
+        CustomLayout(
+            id = "azerty",
+            name = "AZERTY European",
+            base = "Custom",
+            description = "Classic French & Belgian AZERTY layout with quick accents.",
+            isBuiltIn = true,
+            rows = listOf(
+                charRow("az1", listOf("a", "z", "e", "r", "t", "y", "u", "i", "o", "p")),
+                charRow("az2", listOf("q", "s", "d", "f", "g", "h", "j", "k", "l", "m")),
+                listOf(KeyDef("az-sh", "⇧", width = 1.4f, action = KeyAction.SHIFT, kind = KeyKind.SPECIAL)) +
+                    charRow("az3", listOf("w", "x", "c", "v", "b", "n", "é")) +
+                    listOf(KeyDef("az-bs", "⌫", width = 1.5f, action = KeyAction.BACKSPACE, kind = KeyKind.SPECIAL)),
+                listOf(
+                    KeyDef("az-sym", "?123", width = 1.4f, action = KeyAction.SYMBOLS, kind = KeyKind.SPECIAL),
+                    KeyDef("az-cm", ",", ",", width = 0.9f, action = KeyAction.CHAR, kind = KeyKind.SPECIAL),
+                    KeyDef("az-gl", "🌐", width = 1f, action = KeyAction.GLOBE, kind = KeyKind.SPECIAL),
+                    KeyDef("az-sp", "Space", " ", width = 4.1f, action = KeyAction.SPACE, kind = KeyKind.NORMAL),
+                    KeyDef("az-dt", ".", ".", width = 0.9f, action = KeyAction.CHAR, kind = KeyKind.SPECIAL),
+                    KeyDef("az-en", "↵", width = 1.7f, action = KeyAction.ENTER, kind = KeyKind.ACCENT),
+                ),
+            ),
+        ),
+        CustomLayout(
+            id = "qwertz",
+            name = "QWERTZ Central EU",
+            base = "Custom",
+            description = "German & Central European QWERTZ layout with Y/Z swapped.",
+            isBuiltIn = true,
+            rows = listOf(
+                charRow("qz1", listOf("q", "w", "e", "r", "t", "z", "u", "i", "o", "p")),
+                charRow("qz2", listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "ö")),
+                listOf(KeyDef("qz-sh", "⇧", width = 1.45f, action = KeyAction.SHIFT, kind = KeyKind.SPECIAL)) +
+                    charRow("qz3", listOf("y", "x", "c", "v", "b", "n", "m")) +
+                    listOf(KeyDef("qz-bs", "⌫", width = 1.55f, action = KeyAction.BACKSPACE, kind = KeyKind.SPECIAL)),
+                listOf(
+                    KeyDef("qz-sym", "?123", width = 1.4f, action = KeyAction.SYMBOLS, kind = KeyKind.SPECIAL),
+                    KeyDef("qz-cm", ",", ",", width = 0.9f, action = KeyAction.CHAR, kind = KeyKind.SPECIAL),
+                    KeyDef("qz-gl", "🌐", width = 1f, action = KeyAction.GLOBE, kind = KeyKind.SPECIAL),
+                    KeyDef("qz-sp", "Space", " ", width = 4.1f, action = KeyAction.SPACE, kind = KeyKind.NORMAL),
+                    KeyDef("qz-dt", ".", ".", width = 0.9f, action = KeyAction.CHAR, kind = KeyKind.SPECIAL),
+                    KeyDef("qz-en", "↵", width = 1.7f, action = KeyAction.ENTER, kind = KeyKind.ACCENT),
+                ),
+            ),
+        ),
     )
 
     fun byId(id: String, custom: List<CustomLayout> = emptyList()): CustomLayout =

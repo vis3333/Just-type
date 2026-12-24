@@ -36,10 +36,15 @@ class KeyboardView(context: Context) : View(context) {
         fun onSetFontStyle(style: FontStyleId)
         fun onOpenSettings()
         fun onFeedback(isSpecial: Boolean)
+        fun onToggleVoice()
+        fun onToggleWhisper()
+        fun onToggleSmartCleanup()
+        fun onSetFlowTone(tone: FlowTone)
+        fun onRewriteBeforeCursor(tone: FlowTone)
     }
 
     enum class Layer { ALPHA, SYM1, SYM2 }
-    enum class Drawer { NONE, EMOJI, CLIPBOARD, FONTS, SNIPPETS, LANGUAGES }
+    enum class Drawer { NONE, EMOJI, VOICE, CLIPBOARD, FONTS, SNIPPETS, LANGUAGES }
 
     var listener: Listener? = null
 
@@ -51,6 +56,9 @@ class KeyboardView(context: Context) : View(context) {
     private var clips: List<ClipboardItem> = emptyList()
     private var snippets: List<SnippetItem> = emptyList()
     private var userWords: Map<String, Int> = emptyMap()
+    private var personalVocab: List<String> = emptyList()
+    private var voiceListening: Boolean = false
+    private var voiceStatusText: String = ""
     private var shiftState: Int = 0 // 0=off, 1=once, 2=caps
     private var layer: Layer = Layer.ALPHA
     private var drawer: Drawer = Drawer.NONE
@@ -88,7 +96,7 @@ class KeyboardView(context: Context) : View(context) {
     private var lastShiftTapMs = 0L
     private var longPressTriggered = false
 
-    private val handler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var longPressRunnable: Runnable? = null
     private var settingsLongPressRunnable: Runnable? = null
 
@@ -104,6 +112,9 @@ class KeyboardView(context: Context) : View(context) {
         snippets: List<SnippetItem>,
         userWords: Map<String, Int>,
         shiftState: Int,
+        personalVocab: List<String> = emptyList(),
+        voiceListening: Boolean = false,
+        voiceStatusText: String = "",
     ) {
         this.theme = theme
         this.layout = layout
@@ -113,6 +124,9 @@ class KeyboardView(context: Context) : View(context) {
         this.clips = clips
         this.snippets = snippets
         this.userWords = userWords
+        this.personalVocab = personalVocab
+        this.voiceListening = voiceListening
+        this.voiceStatusText = voiceStatusText
         this.shiftState = shiftState
         requestLayout()
         invalidate()
@@ -222,6 +236,7 @@ class KeyboardView(context: Context) : View(context) {
 
             val tools = buildList {
                 if (settings.showToolbarEmojiIcon) add("EMOJI" to "☺")
+                if (settings.showToolbarMicIcon) add("VOICE" to if (voiceListening) "⏹" else "🎙")
                 add("CLIP" to "📋")
                 add("FONT" to "Aa")
                 add("SNIP" to "⚡")
@@ -237,6 +252,7 @@ class KeyboardView(context: Context) : View(context) {
                     val r = RectF(idx * tw, y, (idx + 1) * tw, y + tbH)
                     toolbarRects.add(id to r)
                     val active = (id == "EMOJI" && drawer == Drawer.EMOJI) ||
+                        (id == "VOICE" && (drawer == Drawer.VOICE || voiceListening)) ||
                         (id == "CLIP" && drawer == Drawer.CLIPBOARD) ||
                         (id == "FONT" && drawer == Drawer.FONTS) ||
                         (id == "SNIP" && drawer == Drawer.SNIPPETS) ||
@@ -409,6 +425,56 @@ class KeyboardView(context: Context) : View(context) {
                     val ty = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
                     canvas.drawText(emo, rect.centerX(), ty, textPaint)
                 }
+            }
+            Drawer.VOICE -> {
+                val gap = dp(4f)
+                val topH = dp(38f)
+                val topButtons = listOf(
+                    Triple("VOICE_TOGGLE", if (voiceListening) "Stop Mic" else "Dictate", voiceListening),
+                    Triple("WHISPER", if (settings.voiceWhisperMode) "Whisper On" else "Whisper", settings.voiceWhisperMode),
+                    Triple("CLEANUP", if (settings.voiceSmartCleanup) "Clean On" else "Clean Off", settings.voiceSmartCleanup),
+                    Triple("REWRITE", "Rewrite", false),
+                )
+                val bw = (w - pad * 2 - gap * (topButtons.size - 1)) / topButtons.size
+                textPaint.textSize = dp(11.5f)
+                topButtons.forEachIndexed { idx, (action, label, active) ->
+                    val left = pad + idx * (bw + gap)
+                    val rect = RectF(left, yStart + pad, left + bw, yStart + pad + topH)
+                    drawerRects.add((action to "") to rect)
+                    keyPaint.color = if (active) theme.accentBg else theme.keyBg
+                    canvas.drawRoundRect(rect, dp(8f), dp(8f), keyPaint)
+                    textPaint.color = if (active) theme.accentText else theme.keyText
+                    val ty = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+                    canvas.drawText(label, rect.centerX(), ty, textPaint)
+                }
+
+                val toneTop = yStart + pad + topH + dp(6f)
+                val toneH = dp(32f)
+                val tones = FlowTone.entries
+                val tw = (w - pad * 2 - gap * (tones.size - 1)) / tones.size
+                textPaint.textSize = dp(10.5f)
+                tones.forEachIndexed { idx, tone ->
+                    val left = pad + idx * (tw + gap)
+                    val rect = RectF(left, toneTop, left + tw, toneTop + toneH)
+                    drawerRects.add(("TONE" to tone.name) to rect)
+                    val active = settings.flowTone == tone
+                    keyPaint.color = if (active) theme.accentBg else theme.specialKeyBg
+                    canvas.drawRoundRect(rect, dp(7f), dp(7f), keyPaint)
+                    textPaint.color = if (active) theme.accentText else theme.specialKeyText
+                    val ty = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+                    canvas.drawText(tone.label, rect.centerX(), ty, textPaint)
+                }
+
+                val statusY = toneTop + toneH + dp(20f)
+                textPaint.textSize = dp(11f)
+                textPaint.color = theme.keySecondaryText
+                val msg = when {
+                    voiceStatusText.isNotBlank() -> voiceStatusText.take(44)
+                    voiceListening && settings.voiceWhisperMode -> "Whisper Mode listening quietly…"
+                    voiceListening -> "Listening offline… speak naturally"
+                    else -> "Flow ready · removes fillers & fixes corrections"
+                }
+                canvas.drawText(msg, w / 2f, statusY, textPaint)
             }
             Drawer.FONTS -> {
                 val items = FontStyleId.entries
@@ -596,6 +662,11 @@ class KeyboardView(context: Context) : View(context) {
                             listener?.onSwitchLanguage(pair.second)
                             drawer = Drawer.NONE
                         }
+                        "VOICE_TOGGLE" -> listener?.onToggleVoice()
+                        "WHISPER" -> listener?.onToggleWhisper()
+                        "CLEANUP" -> listener?.onToggleSmartCleanup()
+                        "REWRITE" -> listener?.onRewriteBeforeCursor(settings.flowTone)
+                        "TONE" -> listener?.onSetFlowTone(FlowTone.valueOf(pair.second))
                     }
                     requestLayout()
                     invalidate()
@@ -635,7 +706,7 @@ class KeyboardView(context: Context) : View(context) {
                             }
                         }
                         settingsLongPressRunnable = sr
-                        handler.postDelayed(sr, settings.longPressSettingsDelayMs.coerceIn(350, 900).toLong())
+                        mainHandler.postDelayed(sr, settings.longPressSettingsDelayMs.coerceIn(350, 900).toLong())
                     }
 
                     val sec = hit.key.secondary
@@ -656,7 +727,7 @@ class KeyboardView(context: Context) : View(context) {
                             }
                         }
                         longPressRunnable = r
-                        handler.postDelayed(r, 380L)
+                        mainHandler.postDelayed(r, 380L)
                     }
                     invalidate()
                 }
@@ -715,7 +786,7 @@ class KeyboardView(context: Context) : View(context) {
                 if (isGesturing) {
                     isGesturing = false
                     val charRects = hitRects.filter { it.key.action == KeyAction.CHAR }
-                    val matches = PredictionEngine.decodeGesturePath(gesturePoints, charRects, langPack, userWords)
+                    val matches = PredictionEngine.decodeGesturePath(gesturePoints, charRects, langPack, userWords, personalVocab)
                     gesturePoints.clear()
                     if (matches.isNotEmpty()) {
                         listener?.onFeedback(false)
@@ -745,15 +816,16 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun cancelPendingLongPress() {
-        longPressRunnable?.let { handler.removeCallbacks(it) }
+        longPressRunnable?.let { mainHandler.removeCallbacks(it) }
         longPressRunnable = null
-        settingsLongPressRunnable?.let { handler.removeCallbacks(it) }
+        settingsLongPressRunnable?.let { mainHandler.removeCallbacks(it) }
         settingsLongPressRunnable = null
     }
 
     private fun handleToolbarAction(id: String) {
         when (id) {
             "EMOJI" -> drawer = if (drawer == Drawer.EMOJI) Drawer.NONE else Drawer.EMOJI
+            "VOICE" -> drawer = if (drawer == Drawer.VOICE) Drawer.NONE else Drawer.VOICE
             "CLIP" -> drawer = if (drawer == Drawer.CLIPBOARD) Drawer.NONE else Drawer.CLIPBOARD
             "FONT" -> drawer = if (drawer == Drawer.FONTS) Drawer.NONE else Drawer.FONTS
             "SNIP" -> drawer = if (drawer == Drawer.SNIPPETS) Drawer.NONE else Drawer.SNIPPETS

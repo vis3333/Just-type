@@ -37,6 +37,8 @@ jobs:
             echo "::group::Kotlin / Gradle Error Summary"
             grep -E "^(e: |FAILURE:|\* What went wrong:|> Could not|> Compilation error|Caused by:)" -A 2 "$RUNNER_TEMP/gradle-build.log" | tail -n 80 || true
             echo "::endgroup::"
+            echo "=== EXACT KOTLIN ERRORS ==="
+            grep -E "^e: " "$RUNNER_TEMP/gradle-build.log" | head -n 40 || true
             exit 1
           }
 

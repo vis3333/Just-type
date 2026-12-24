@@ -1,16 +1,27 @@
 package `in`.vishalrana.justtype.ime
 
+import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.inputmethodservice.InputMethodService
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import androidx.core.content.ContextCompat
 import `in`.vishalrana.justtype.MainActivity
 import `in`.vishalrana.justtype.data.*
 import `in`.vishalrana.justtype.engine.FeedbackEngine
+import `in`.vishalrana.justtype.engine.FlowEngine
+import `in`.vishalrana.justtype.engine.OnlineSuggestionEngine
 import `in`.vishalrana.justtype.engine.PredictionEngine
 import `in`.vishalrana.justtype.storage.JustTypeStore
 
@@ -18,12 +29,22 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
 
     private lateinit var store: JustTypeStore
     private lateinit var feedback: FeedbackEngine
+    private lateinit var onlineSuggestions: OnlineSuggestionEngine
     private var keyboardView: KeyboardView? = null
     private var settings: KeyboardSettings = KeyboardSettings()
     private var customThemes: List<KeyboardTheme> = emptyList()
     private var clips: List<ClipboardItem> = emptyList()
     private var snippets: List<SnippetItem> = emptyList()
     private var userWords: Map<String, Int> = emptyMap()
+    private var personalVocab: List<String> = emptyList()
+    private var dictationHistory: List<DictationEntry> = emptyList()
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var voiceListening: Boolean = false
+    private var voiceStatusText: String = ""
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var onlineFetchRunnable: Runnable? = null
+    private var lastOnlineKey: String = ""
+    private var lastOnlineWords: List<String> = emptyList()
     private var shiftState: Int = 0
     private var isPasswordField: Boolean = false
     private var lastSpaceMs: Long = 0L
@@ -45,6 +66,7 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
         super.onCreate()
         store = JustTypeStore(this)
         feedback = FeedbackEngine(this)
+        onlineSuggestions = OnlineSuggestionEngine(this)
         reloadAll()
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.addPrimaryClipChangedListener(clipListener)
@@ -53,6 +75,12 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
     override fun onDestroy() {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.removePrimaryClipChangedListener(clipListener)
+        onlineFetchRunnable?.let { uiHandler.removeCallbacks(it) }
+        onlineFetchRunnable = null
+        onlineSuggestions.shutdown()
+        stopVoiceDictation()
+        speechRecognizer?.destroy()
+        speechRecognizer = null
         super.onDestroy()
     }
 
@@ -83,6 +111,8 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
         clips = store.loadClips()
         snippets = store.loadSnippets()
         userWords = store.loadUserWords()
+        personalVocab = store.loadPersonalVocab()
+        dictationHistory = store.loadDictationHistory()
     }
 
     private fun currentWordPair(): Pair<String, String> {
@@ -100,15 +130,87 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
         return before.isEmpty() || before.endsWith("\n") || Regex("[.!?]\\s$").containsMatchIn(before)
     }
 
+    private fun mergePredictions(local: List<String>, online: List<String>, curWord: String): List<String> {
+        if (online.isEmpty()) return local.take(4)
+        val out = mutableListOf<String>()
+        val seen = mutableSetOf<String>()
+        fun push(w: String) {
+            val clean = w.trim()
+            if (clean.isNotEmpty() && seen.add(clean.lowercase())) out.add(clean)
+        }
+        // Keep exact personal vocab / local lead suggestion first, then weave in live online suggestions
+        local.take(if (curWord.isEmpty()) 1 else 2).forEach(::push)
+        online.forEach(::push)
+        local.forEach(::push)
+        return out.take(4)
+    }
+
     private fun refreshView() {
         val kv = keyboardView ?: return
         val theme = BuiltInThemes.byId(settings.themeId, customThemes)
         val layout = BuiltInLayouts.byId(settings.layoutId)
         val lang = Languages.byId(settings.activeLanguage)
         val (curWord, prevWord) = currentWordPair()
-        val preds = if (isPasswordField) emptyList() else PredictionEngine.getPredictions(lang, curWord, prevWord, userWords, 4)
+        val localPreds = if (isPasswordField) {
+            emptyList()
+        } else {
+            PredictionEngine.getPredictions(lang, curWord, prevWord, userWords, 4, personalVocab)
+        }
+
+        val allowOnline = !isPasswordField &&
+            !settings.incognitoMode &&
+            settings.showPredictions &&
+            settings.onlineSuggestionsEnabled &&
+            (lang.id == "en" || lang.id == "hinglish") &&
+            (curWord.length >= 2 || prevWord.length >= 2)
+
+        val queryKey = "${lang.id}|${prevWord.lowercase()}|${curWord.lowercase()}"
+        val onlineMatches = if (allowOnline) {
+            onlineSuggestions.getCached(lang.id, curWord, prevWord)
+                ?: if (queryKey == lastOnlineKey) lastOnlineWords else emptyList()
+        } else {
+            emptyList()
+        }
+
+        val mergedPreds = if (isPasswordField) emptyList() else mergePredictions(localPreds, onlineMatches, curWord)
         val effectiveSettings = if (isPasswordField) settings.copy(incognitoMode = true, showPredictions = false) else settings
-        kv.updateState(theme, layout, effectiveSettings, preds, clips, snippets, userWords, shiftState)
+        kv.updateState(theme, layout, effectiveSettings, mergedPreds, clips, snippets, userWords, shiftState, personalVocab, voiceListening, voiceStatusText)
+
+        onlineFetchRunnable?.let { uiHandler.removeCallbacks(it) }
+        if (!allowOnline) {
+            onlineSuggestions.cancelPending()
+            return
+        }
+        if (onlineSuggestions.getCached(lang.id, curWord, prevWord) != null) return
+
+        val r = Runnable {
+            onlineSuggestions.fetchSuggestions(lang.id, curWord, prevWord) { fetched ->
+                uiHandler.post {
+                    val (nowCur, nowPrev) = currentWordPair()
+                    val nowKey = "${settings.activeLanguage}|${nowPrev.lowercase()}|${nowCur.lowercase()}"
+                    if (nowKey == queryKey && !isPasswordField && !settings.incognitoMode && settings.onlineSuggestionsEnabled) {
+                        lastOnlineKey = queryKey
+                        lastOnlineWords = fetched
+                        val updated = mergePredictions(localPreds, fetched, curWord)
+                        keyboardView?.updateState(
+                            BuiltInThemes.byId(settings.themeId, customThemes),
+                            BuiltInLayouts.byId(settings.layoutId),
+                            settings,
+                            updated,
+                            clips,
+                            snippets,
+                            userWords,
+                            shiftState,
+                            personalVocab,
+                            voiceListening,
+                            voiceStatusText,
+                        )
+                    }
+                }
+            }
+        }
+        onlineFetchRunnable = r
+        uiHandler.postDelayed(r, 140L)
     }
 
     override fun onInsertText(text: String, fromGesture: Boolean) {
@@ -140,11 +242,11 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
                 return
             }
 
-            // Optional autocorrect
-            if (settings.autoCorrect && !isPasswordField && curWord.length >= 2) {
+            // Optional autocorrect (respects Personal Vocabulary protection)
+            if (settings.autoCorrect && !isPasswordField && curWord.length >= 2 && !FlowEngine.isProtectedVocabWord(curWord, personalVocab)) {
                 val lang = Languages.byId(settings.activeLanguage)
                 if (!lang.dictionary.contains(curWord.lowercase())) {
-                    val best = PredictionEngine.getPredictions(lang, curWord, prevWord, userWords, 1).firstOrNull()
+                    val best = PredictionEngine.getPredictions(lang, curWord, prevWord, userWords, 1, personalVocab).firstOrNull()
                     if (best != null && !best.equals(curWord, ignoreCase = true)) {
                         ic.deleteSurroundingText(curWord.length, 0)
                         ic.commitText("$best ", 1)
@@ -291,5 +393,172 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
             hapticMs = settings.hapticMs,
             isSpecial = isSpecial,
         )
+    }
+
+    override fun onToggleVoice() {
+        if (voiceListening) {
+            stopVoiceDictation()
+        } else {
+            startVoiceDictation()
+        }
+    }
+
+    override fun onToggleWhisper() {
+        settings = settings.copy(voiceWhisperMode = !settings.voiceWhisperMode)
+        store.saveSettings(settings)
+        voiceStatusText = if (settings.voiceWhisperMode) "Whisper Mode on" else "Whisper Mode off"
+        refreshView()
+    }
+
+    override fun onToggleSmartCleanup() {
+        settings = settings.copy(voiceSmartCleanup = !settings.voiceSmartCleanup)
+        store.saveSettings(settings)
+        voiceStatusText = if (settings.voiceSmartCleanup) "Smart cleanup on" else "Smart cleanup off"
+        refreshView()
+    }
+
+    override fun onSetFlowTone(tone: FlowTone) {
+        settings = settings.copy(flowTone = tone)
+        store.saveSettings(settings)
+        voiceStatusText = "Tone: ${tone.label}"
+        refreshView()
+    }
+
+    override fun onRewriteBeforeCursor(tone: FlowTone) {
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(600, 0)?.toString().orEmpty()
+        if (before.isBlank()) {
+            voiceStatusText = "Type text first to rewrite"
+            refreshView()
+            return
+        }
+        val res = FlowEngine.cleanupTranscript(
+            raw = before,
+            removeFillers = settings.voiceSmartCleanup,
+            autoPunctuate = settings.voiceAutoPunctuate,
+            fixSelfCorrections = settings.voiceSmartCleanup,
+            tone = tone,
+            personalVocab = personalVocab,
+        )
+        if (res.cleaned.isNotEmpty() && res.cleaned != before) {
+            ic.deleteSurroundingText(before.length, 0)
+            ic.commitText(res.cleaned, 1)
+            voiceStatusText = "Rewritten (${tone.label}) · ${res.fillersRemoved} fillers cut"
+        } else {
+            voiceStatusText = "Already clean (${tone.label})"
+        }
+        refreshView()
+    }
+
+    private fun startVoiceDictation() {
+        uiHandler.post {
+            val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                voiceStatusText = "Grant mic permission in Settings"
+                refreshView()
+                onOpenSettings()
+                return@post
+            }
+            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                voiceStatusText = "On-device speech unavailable"
+                refreshView()
+                return@post
+            }
+            val sr = speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also { created ->
+                created.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        voiceListening = true
+                        voiceStatusText = if (settings.voiceWhisperMode) "Whisper listening…" else "Listening…"
+                        refreshView()
+                    }
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {
+                        voiceListening = false
+                        refreshView()
+                    }
+                    override fun onError(error: Int) {
+                        voiceListening = false
+                        voiceStatusText = "Voice paused (code $error)"
+                        refreshView()
+                    }
+                    override fun onResults(results: Bundle?) {
+                        voiceListening = false
+                        val raw = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                        if (raw.isNotEmpty()) {
+                            val res = FlowEngine.cleanupTranscript(
+                                raw = raw,
+                                removeFillers = settings.voiceSmartCleanup,
+                                autoPunctuate = settings.voiceAutoPunctuate,
+                                fixSelfCorrections = settings.voiceSmartCleanup,
+                                tone = settings.flowTone,
+                                personalVocab = personalVocab,
+                            )
+                            if (res.cleaned.isNotEmpty()) {
+                                currentInputConnection?.commitText("${res.cleaned} ", 1)
+                                voiceStatusText = "Inserted · ${res.fillersRemoved} fillers cut"
+                                if (!settings.incognitoMode && !isPasswordField) {
+                                    val entry = DictationEntry(
+                                        id = "dict-${System.currentTimeMillis()}",
+                                        raw = raw,
+                                        cleaned = res.cleaned,
+                                        tone = settings.flowTone,
+                                        whisper = settings.voiceWhisperMode,
+                                        fillersRemoved = res.fillersRemoved,
+                                        correctionsApplied = res.correctionsApplied,
+                                    )
+                                    dictationHistory = (listOf(entry) + dictationHistory).take(40)
+                                    store.saveDictationHistory(dictationHistory)
+                                }
+                            }
+                        }
+                        refreshView()
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                        if (partial.isNotBlank()) {
+                            voiceStatusText = partial.take(44)
+                            refreshView()
+                        }
+                    }
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+                speechRecognizer = created
+            }
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, FlowEngine.resolveVoiceLocale(settings.voiceLanguage, settings.activeLanguage))
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, !settings.onlineVoiceEnabled)
+                if (settings.voiceWhisperMode) {
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4500L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3500L)
+                }
+            }
+            try {
+                sr.startListening(intent)
+                voiceListening = true
+                voiceStatusText = if (settings.voiceWhisperMode) "Whisper listening…" else "Listening…"
+                refreshView()
+            } catch (_: Exception) {
+                voiceListening = false
+                voiceStatusText = "Could not start mic"
+                refreshView()
+            }
+        }
+    }
+
+    private fun stopVoiceDictation() {
+        uiHandler.post {
+            try {
+                speechRecognizer?.stopListening()
+            } catch (_: Exception) {
+                // ignore
+            }
+            voiceListening = false
+            refreshView()
+        }
     }
 }

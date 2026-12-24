@@ -11,6 +11,7 @@ import {
   Undo2,
   Wrench,
 } from 'lucide-react';
+import { FloatingDictationBubble } from './components/FloatingDictationBubble';
 import { InstallModal } from './components/InstallModal';
 import { JustTypeKeyboard } from './components/JustTypeKeyboard';
 import { LayoutCreator } from './components/LayoutCreator';
@@ -22,15 +23,19 @@ import { BUILT_IN_LAYOUTS } from './data/layouts';
 import { BUILT_IN_THEMES } from './data/themes';
 import { usePersistentState } from './hooks/usePersistentState';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import { useVoiceDictation } from './hooks/useVoiceDictation';
 import {
   AppTab,
   ClipboardItem,
   CustomLayout,
   DebugEvent,
+  DictationEntry,
+  FlowTone,
   KeyboardSettings,
   KeyboardTheme,
   SnippetItem,
 } from './types/keyboard';
+import { cleanupTranscript, isProtectedVocabWord, resolveVoiceLocale } from './utils/flowEngine';
 import { getCurrentWordToken, getPredictions } from './utils/predictionEngine';
 
 const DEFAULT_SETTINGS: KeyboardSettings = {
@@ -79,7 +84,22 @@ const DEFAULT_SETTINGS: KeyboardSettings = {
     'oneHand',
     'incognito',
   ],
+  flowTone: 'natural',
+  voiceSmartCleanup: true,
+  voiceAutoPunctuate: true,
+  voiceWhisperMode: false,
+  voiceLanguage: 'auto',
+  floatingBubbleEnabled: false,
+  showToolbarMicIcon: true,
 };
+
+const DEFAULT_PERSONAL_VOCAB: string[] = [
+  'Just Type',
+  'Vishal Rana',
+  'Hinglish',
+  'iOS',
+  'AMOLED',
+];
 
 const DEFAULT_SNIPPETS: SnippetItem[] = [
   { id: 'sn-1', trigger: 'omw', expansion: 'On my way! Reaching in 10 minutes.' },
@@ -120,6 +140,8 @@ export default function App() {
   const [clipboard, setClipboard] = usePersistentState<ClipboardItem[]>('jt-clipboard-v1', DEFAULT_CLIPS);
   const [snippets, setSnippets] = usePersistentState<SnippetItem[]>('jt-snippets-v1', DEFAULT_SNIPPETS);
   const [userWords, setUserWords] = usePersistentState<Record<string, number>>('jt-user-words-v1', {});
+  const [personalVocab, setPersonalVocab] = usePersistentState<string[]>('jt-personal-vocab-v1', DEFAULT_PERSONAL_VOCAB);
+  const [dictationHistory, setDictationHistory] = usePersistentState<DictationEntry[]>('jt-dictation-history-v1', []);
 
   // Typing editor state
   const [text, setText] = useState(INITIAL_TEXT);
@@ -175,8 +197,8 @@ export default function App() {
 
   const token = useMemo(() => getCurrentWordToken(text, caret), [text, caret]);
   const predictions = useMemo(
-    () => getPredictions(langPack, token.word, token.prevWord, userWords, 4),
-    [langPack, token.word, token.prevWord, userWords]
+    () => getPredictions(langPack, token.word, token.prevWord, userWords, 4, personalVocab),
+    [langPack, token.word, token.prevWord, userWords, personalVocab]
   );
 
   const logEvent = useCallback((kind: DebugEvent['kind'], detail: string, latencyMs: number) => {
@@ -254,9 +276,9 @@ export default function App() {
             return nextStr;
           }
 
-          // Optional autocorrect
-          if (settings.autoCorrect && curToken.word.length >= 2) {
-            const suggestions = getPredictions(langPack, curToken.word, curToken.prevWord, userWords, 1);
+          // Optional autocorrect (respects Personal Vocabulary protection)
+          if (settings.autoCorrect && curToken.word.length >= 2 && !isProtectedVocabWord(curToken.word, personalVocab)) {
+            const suggestions = getPredictions(langPack, curToken.word, curToken.prevWord, userWords, 1, personalVocab);
             if (
               suggestions[0] &&
               suggestions[0].toLowerCase() !== curToken.word.toLowerCase() &&
@@ -297,10 +319,74 @@ export default function App() {
       shiftState,
       langPack,
       userWords,
+      personalVocab,
       learnWord,
       logEvent,
     ]
   );
+
+  const handleCleanedTranscriptInsert = useCallback(
+    (rawTranscript: string, tone: FlowTone) => {
+      const result = cleanupTranscript(rawTranscript, {
+        removeFillers: settings.voiceSmartCleanup,
+        autoPunctuate: settings.voiceAutoPunctuate,
+        fixSelfCorrections: settings.voiceSmartCleanup,
+        tone,
+        personalVocab,
+      });
+      if (!result.cleaned) return;
+      insertText(`${result.cleaned} `, 'command');
+      if (!settings.incognitoMode) {
+        const entry: DictationEntry = {
+          id: `dict-${Date.now()}`,
+          raw: rawTranscript.trim(),
+          cleaned: result.cleaned,
+          tone,
+          whisper: settings.voiceWhisperMode,
+          fillersRemoved: result.fillersRemoved,
+          correctionsApplied: result.correctionsApplied,
+          createdAt: Date.now(),
+        };
+        setDictationHistory((prev) => [entry, ...prev].slice(0, 40));
+      }
+      logEvent('command', `Voice (${tone}): ${result.fillersRemoved} fillers removed`, 0.8);
+    },
+    [
+      settings.voiceSmartCleanup,
+      settings.voiceAutoPunctuate,
+      settings.voiceWhisperMode,
+      settings.incognitoMode,
+      personalVocab,
+      insertText,
+      setDictationHistory,
+      logEvent,
+    ]
+  );
+
+  const handleApplyToneToEditor = useCallback(
+    (tone: FlowTone) => {
+      if (!text.trim()) return;
+      const result = cleanupTranscript(text, {
+        removeFillers: settings.voiceSmartCleanup,
+        autoPunctuate: settings.voiceAutoPunctuate,
+        fixSelfCorrections: settings.voiceSmartCleanup,
+        tone,
+        personalVocab,
+      });
+      if (!result.cleaned || result.cleaned === text) return;
+      pushHistory(text);
+      setText(result.cleaned);
+      setCaret(result.cleaned.length);
+      logEvent('command', `Rewrite tone → ${tone}`, 0.5);
+    },
+    [text, settings.voiceSmartCleanup, settings.voiceAutoPunctuate, personalVocab, pushHistory, logEvent]
+  );
+
+  const voice = useVoiceDictation({
+    lang: resolveVoiceLocale(settings.voiceLanguage, settings.activeLanguage),
+    whisperMode: settings.voiceWhisperMode,
+    onFinalTranscript: (transcript) => handleCleanedTranscriptInsert(transcript, settings.flowTone),
+  });
 
   const handleBackspace = useCallback(
     (wholeWord = false) => {
@@ -501,6 +587,8 @@ export default function App() {
       clipboard,
       snippets,
       userWords,
+      personalVocab,
+      dictationHistory,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -521,6 +609,8 @@ export default function App() {
       if (Array.isArray(parsed.clipboard)) setClipboard(parsed.clipboard);
       if (Array.isArray(parsed.snippets)) setSnippets(parsed.snippets);
       if (parsed.userWords && typeof parsed.userWords === 'object') setUserWords(parsed.userWords);
+      if (Array.isArray(parsed.personalVocab)) setPersonalVocab(parsed.personalVocab);
+      if (Array.isArray(parsed.dictationHistory)) setDictationHistory(parsed.dictationHistory);
       return true;
     } catch {
       return false;
@@ -730,6 +820,11 @@ export default function App() {
                 onSwitchThemeQuick={cycleThemeQuick}
                 onOpenSettings={() => setTab('settings')}
                 onLogEvent={logEvent}
+                personalVocab={personalVocab}
+                voiceState={voice.state}
+                onToggleVoice={voice.toggle}
+                onApplyToneToEditor={handleApplyToneToEditor}
+                onInsertCleanedTranscript={handleCleanedTranscriptInsert}
               />
             </section>
 
@@ -790,6 +885,8 @@ export default function App() {
           <ToolsPanel
             clipboard={clipboard}
             snippets={snippets}
+            personalVocab={personalVocab}
+            dictationHistory={dictationHistory}
             settings={settings}
             onAddClipboard={addClipboardItem}
             onTogglePinClipboard={(id) =>
@@ -812,6 +909,15 @@ export default function App() {
               ])
             }
             onDeleteSnippet={(id) => setSnippets((prev) => prev.filter((s) => s.id !== id))}
+            onAddVocab={(term) =>
+              setPersonalVocab((prev) =>
+                prev.some((w) => w.toLowerCase() === term.toLowerCase()) ? prev : [term, ...prev]
+              )
+            }
+            onDeleteVocab={(term) =>
+              setPersonalVocab((prev) => prev.filter((w) => w !== term))
+            }
+            onClearDictationHistory={() => setDictationHistory([])}
             onUpdateSetting={updateSetting}
           />
         )}
@@ -869,6 +975,19 @@ export default function App() {
         <div className="fixed bottom-16 md:bottom-4 left-4 z-40 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-3 py-1.5 text-xs font-medium shadow-lg">
           Offline mode · Everything works locally
         </div>
+      )}
+
+      {/* Floating Dictation Bubble */}
+      {settings.floatingBubbleEnabled && (
+        <FloatingDictationBubble
+          voiceState={voice.state}
+          flowTone={settings.flowTone}
+          isDark={settings.appColorMode === 'dark'}
+          onToggleVoice={voice.toggle}
+          onToggleWhisper={() => updateSetting('voiceWhisperMode', !settings.voiceWhisperMode)}
+          onSelectTone={(t) => updateSetting('flowTone', t)}
+          onClose={() => updateSetting('floatingBubbleEnabled', false)}
+        />
       )}
 
       {/* PWA Install Modal */}

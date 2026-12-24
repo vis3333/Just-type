@@ -173,6 +173,54 @@ export const BUILT_IN_LAYOUTS: CustomLayout[] = [
       ],
     ],
   },
+  {
+    id: 'azerty-layout',
+    name: 'AZERTY European',
+    base: 'custom',
+    isBuiltIn: true,
+    description: 'Classic French & Belgian AZERTY key order with quick accents and punctuation.',
+    rows: [
+      makeCharRow('az1', ['a', 'z', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'], DEFAULT_HINTS),
+      makeCharRow('az2', ['q', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'm'], DEFAULT_HINTS),
+      [
+        { id: 'az-shift', label: '⇧', width: 1.4, action: 'shift', kind: 'special' },
+        ...makeCharRow('az3', ['w', 'x', 'c', 'v', 'b', 'n', 'é'], DEFAULT_HINTS),
+        { id: 'az-bs', label: '⌫', width: 1.5, action: 'backspace', kind: 'special' },
+      ],
+      [
+        { id: 'az-sym', label: '?123', width: 1.4, action: 'symbols', kind: 'special' },
+        { id: 'az-comma', label: ',', value: ',', width: 0.9, action: 'char', kind: 'special' },
+        { id: 'az-globe', label: 'Globe', width: 1, action: 'globe', kind: 'special' },
+        { id: 'az-space', label: 'Space', value: ' ', width: 4.1, action: 'space', kind: 'normal' },
+        { id: 'az-dot', label: '.', value: '.', secondary: '!', width: 0.9, action: 'char', kind: 'special' },
+        { id: 'az-enter', label: '↵', width: 1.7, action: 'enter', kind: 'accent' },
+      ],
+    ],
+  },
+  {
+    id: 'qwertz-layout',
+    name: 'QWERTZ Central EU',
+    base: 'custom',
+    isBuiltIn: true,
+    description: 'German & Central European QWERTZ layout with Y/Z swapped and quick umlaut access.',
+    rows: [
+      makeCharRow('qz1', ['q', 'w', 'e', 'r', 't', 'z', 'u', 'i', 'o', 'p'], DEFAULT_HINTS),
+      makeCharRow('qz2', ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'ö'], DEFAULT_HINTS),
+      [
+        { id: 'qz-shift', label: '⇧', width: 1.45, action: 'shift', kind: 'special' },
+        ...makeCharRow('qz3', ['y', 'x', 'c', 'v', 'b', 'n', 'm'], DEFAULT_HINTS),
+        { id: 'qz-bs', label: '⌫', width: 1.55, action: 'backspace', kind: 'special' },
+      ],
+      [
+        { id: 'qz-sym', label: '?123', width: 1.4, action: 'symbols', kind: 'special' },
+        { id: 'qz-comma', label: ',', value: ',', width: 0.9, action: 'char', kind: 'special' },
+        { id: 'qz-globe', label: 'Globe', width: 1, action: 'globe', kind: 'special' },
+        { id: 'qz-space', label: 'Space', value: ' ', width: 4.1, action: 'space', kind: 'normal' },
+        { id: 'qz-dot', label: '.', value: '.', secondary: '?', width: 0.9, action: 'char', kind: 'special' },
+        { id: 'qz-enter', label: '↵', width: 1.7, action: 'enter', kind: 'accent' },
+      ],
+    ],
+  },
 ];
 
 export function cloneLayoutForEditing(source: CustomLayout, newName?: string): CustomLayout {

@@ -1,13 +1,21 @@
 package `in`.vishalrana.justtype
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,7 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import `in`.vishalrana.justtype.data.*
 import `in`.vishalrana.justtype.engine.FeedbackEngine
+import `in`.vishalrana.justtype.engine.FlowEngine
 import `in`.vishalrana.justtype.storage.JustTypeStore
+import java.util.Locale
 import kotlin.random.Random
 
 class MainActivity : ComponentActivity() {
@@ -95,7 +105,105 @@ private fun JustTypeStudioApp(
     var customThemes by remember { mutableStateOf(store.loadCustomThemes()) }
     var snippets by remember { mutableStateOf(store.loadSnippets()) }
     var clips by remember { mutableStateOf(store.loadClips()) }
+    var personalVocab by remember { mutableStateOf(store.loadPersonalVocab()) }
+    var dictationHistory by remember { mutableStateOf(store.loadDictationHistory()) }
     var testText by remember { mutableStateOf("") }
+    var micGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var bubbleListening by remember { mutableStateOf(false) }
+    var bubbleStatus by remember { mutableStateOf("") }
+    val micPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        micGranted = granted
+        bubbleStatus = if (granted) "Mic ready for offline dictation" else "Mic permission denied"
+    }
+    val inAppRecognizer = remember {
+        if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
+    }
+    DisposableEffect(inAppRecognizer) {
+        onDispose { inAppRecognizer?.destroy() }
+    }
+
+    fun startBubbleDictation() {
+        if (!micGranted) {
+            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        val sr = inAppRecognizer
+        if (sr == null) {
+            bubbleStatus = "Speech recognizer unavailable"
+            return
+        }
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                bubbleListening = true
+                bubbleStatus = if (settings.voiceWhisperMode) "Whisper listening…" else "Listening…"
+            }
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() { bubbleListening = false }
+            override fun onError(error: Int) {
+                bubbleListening = false
+                bubbleStatus = "Voice paused ($error)"
+            }
+            override fun onResults(results: Bundle?) {
+                bubbleListening = false
+                val raw = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                if (raw.isNotEmpty()) {
+                    val res = FlowEngine.cleanupTranscript(
+                        raw = raw,
+                        removeFillers = settings.voiceSmartCleanup,
+                        autoPunctuate = settings.voiceAutoPunctuate,
+                        fixSelfCorrections = settings.voiceSmartCleanup,
+                        tone = settings.flowTone,
+                        personalVocab = personalVocab,
+                    )
+                    if (res.cleaned.isNotEmpty()) {
+                        testText = if (testText.isBlank()) res.cleaned else "$testText ${res.cleaned}"
+                        bubbleStatus = "${res.fillersRemoved} fillers cut"
+                        if (!settings.incognitoMode) {
+                            val entry = DictationEntry(
+                                id = "dict-${System.currentTimeMillis()}",
+                                raw = raw,
+                                cleaned = res.cleaned,
+                                tone = settings.flowTone,
+                                whisper = settings.voiceWhisperMode,
+                                fillersRemoved = res.fillersRemoved,
+                                correctionsApplied = res.correctionsApplied,
+                            )
+                            val next = (listOf(entry) + dictationHistory).take(40)
+                            dictationHistory = next
+                            store.saveDictationHistory(next)
+                        }
+                    }
+                }
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                val p = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (p.isNotBlank()) bubbleStatus = p.take(36)
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, FlowEngine.resolveVoiceLocale(settings.voiceLanguage, settings.activeLanguage))
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, !settings.onlineVoiceEnabled)
+            if (settings.voiceWhisperMode) {
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3500L)
+            }
+        }
+        runCatching { sr.startListening(intent) }.onFailure {
+            bubbleListening = false
+            bubbleStatus = "Could not start mic"
+        }
+    }
 
     LaunchedEffect(pendingTab) {
         if (pendingTab != null) {
@@ -181,6 +289,8 @@ private fun JustTypeStudioApp(
                     settings = settings,
                     snippets = snippets,
                     clips = clips,
+                    personalVocab = personalVocab,
+                    dictationHistory = dictationHistory,
                     onUpdateSettings = { updateSettings(it) },
                     onAddSnippet = { tr, ex ->
                         val next = listOf(SnippetItem("sn-${System.currentTimeMillis()}", tr, ex)) + snippets.filterNot { it.trigger == tr }
@@ -202,14 +312,72 @@ private fun JustTypeStudioApp(
                         clips = next
                         store.saveClips(next)
                     },
+                    onAddVocab = { term ->
+                        val clean = term.trim()
+                        if (clean.isNotEmpty() && personalVocab.none { it.equals(clean, ignoreCase = true) }) {
+                            val next = listOf(clean) + personalVocab
+                            personalVocab = next
+                            store.savePersonalVocab(next)
+                        }
+                    },
+                    onDeleteVocab = { term ->
+                        val next = personalVocab.filterNot { it == term }
+                        personalVocab = next
+                        store.savePersonalVocab(next)
+                    },
+                    onClearHistory = {
+                        dictationHistory = emptyList()
+                        store.saveDictationHistory(emptyList())
+                    },
+                    onInsertToTest = { txt ->
+                        testText = if (testText.isBlank()) txt else "$testText $txt"
+                        tab = StudioTab.SETUP
+                    },
                 )
                 StudioTab.SETTINGS -> SettingsTab(
                     settings = settings,
                     feedback = feedback,
                     learnedCount = store.loadUserWords().size,
+                    micGranted = micGranted,
+                    onRequestMic = { micPermLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                     onUpdate = { updateSettings(it) },
                     onClearWords = { store.clearUserWords() },
                 )
+            }
+
+            if (settings.floatingBubbleEnabled) {
+                FloatingActionButton(
+                    onClick = {
+                        if (bubbleListening) {
+                            runCatching { inAppRecognizer?.stopListening() }
+                            bubbleListening = false
+                        } else {
+                            startBubbleDictation()
+                        }
+                    },
+                    containerColor = if (bubbleListening) Color(0xFFE11D48) else if (settings.voiceWhisperMode) Color(0xFF4F46E5) else Color(0xFF2563EB),
+                    contentColor = Color.White,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                ) {
+                    Icon(
+                        imageVector = if (bubbleListening) Icons.Default.MicOff else Icons.Default.Mic,
+                        contentDescription = "Floating Dictation Bubble",
+                    )
+                }
+                if (bubbleStatus.isNotBlank()) {
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 82.dp, bottom = 22.dp),
+                    ) {
+                        Text(
+                            bubbleStatus,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -233,18 +401,20 @@ private fun SetupTab(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Text(
-                "Native Android Keyboard",
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF0F172A),
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Zero ads · No internet permission · 100% offline privacy. Works system-wide in WhatsApp, Chrome, Messages, and every app.",
-                fontSize = 13.sp,
-                color = Color(0xFF475569),
-            )
+            Column {
+                Text(
+                    "Native Android Keyboard",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF0F172A),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Zero ads · Native Android keyboard with optional online smart suggestions and offline fallback. Never sends passwords or Incognito text.",
+                    fontSize = 13.sp,
+                    color = Color(0xFF475569),
+                )
+            }
         }
 
         item {
@@ -330,7 +500,7 @@ private fun readableTextFor(bgColor: Int): Int {
     return if (lum < 145.0) AndroidColor.parseColor("#F8FAFC") else AndroidColor.parseColor("#0F172A")
 }
 
-private fun toHex(color: Int): String = String.format("#%06X", 0xFFFFFF and color)
+private fun toHex(color: Int): String = String.format(Locale.US, "#%06X", 0xFFFFFF and color)
 
 private fun remixThemePalette(mood: String): Triple<String, Map<String, String>, Boolean> {
     val resolved = if (mood == "Surprise") listOf("Dark", "Light", "AMOLED", "Pastel").random() else mood
@@ -648,11 +818,11 @@ private fun ThemesTab(
                         // Geometry & Padding Sliders
                         Text("Corner rounding: ${newRadius.toInt()} dp", fontSize = 12.sp, color = Color(0xFF475569))
                         Slider(value = newRadius, onValueChange = { newRadius = it }, valueRange = 0f..20f)
-                        Text("Key spacing (gap): ${String.format("%.1f", newGap)} dp", fontSize = 12.sp, color = Color(0xFF475569))
+                        Text("Key spacing (gap): ${String.format(Locale.US, "%.1f", newGap)} dp", fontSize = 12.sp, color = Color(0xFF475569))
                         Slider(value = newGap, onValueChange = { newGap = it }, valueRange = 1f..10f)
                         Text("Shadow elevation: ${newElevation.toInt()} dp", fontSize = 12.sp, color = Color(0xFF475569))
                         Slider(value = newElevation, onValueChange = { newElevation = it }, valueRange = 0f..4f)
-                        Text("Border width: ${String.format("%.1f", newBorder)} dp", fontSize = 12.sp, color = Color(0xFF475569))
+                        Text("Border width: ${String.format(Locale.US, "%.1f", newBorder)} dp", fontSize = 12.sp, color = Color(0xFF475569))
                         Slider(value = newBorder, onValueChange = { newBorder = it }, valueRange = 0f..3f)
                         Text("Side padding: ${settings.horizontalPaddingDp} dp", fontSize = 12.sp, color = Color(0xFF475569))
                         Slider(
@@ -765,18 +935,20 @@ private fun LayoutsTab(settings: KeyboardSettings, onUpdate: (KeyboardSettings) 
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text("Layouts & Mode", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(6.dp))
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                KeyboardMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = settings.keyboardMode == mode,
-                        onClick = { onUpdate(settings.copy(keyboardMode = mode)) },
-                        label = { Text(mode.label, maxLines = 1) },
-                    )
+            Column {
+                Text("Layouts & Mode", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    KeyboardMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = settings.keyboardMode == mode,
+                            onClick = { onUpdate(settings.copy(keyboardMode = mode)) },
+                            label = { Text(mode.label, maxLines = 1) },
+                        )
+                    }
                 }
             }
         }
@@ -830,15 +1002,33 @@ private fun ToolsTab(
     settings: KeyboardSettings,
     snippets: List<SnippetItem>,
     clips: List<ClipboardItem>,
+    personalVocab: List<String>,
+    dictationHistory: List<DictationEntry>,
     onUpdateSettings: (KeyboardSettings) -> Unit,
     onAddSnippet: (String, String) -> Unit,
     onDeleteSnippet: (String) -> Unit,
     onAddClip: (String) -> Unit,
     onDeleteClip: (String) -> Unit,
+    onAddVocab: (String) -> Unit,
+    onDeleteVocab: (String) -> Unit,
+    onClearHistory: () -> Unit,
+    onInsertToTest: (String) -> Unit,
 ) {
     var trigger by remember { mutableStateOf("") }
     var expansion by remember { mutableStateOf("") }
     var clipInput by remember { mutableStateOf("") }
+    var vocabInput by remember { mutableStateOf("") }
+    var flowInput by remember { mutableStateOf("um meet at 3, actually no, 4 pm comma first test flow second check whisper") }
+    var previewTone by remember { mutableStateOf(settings.flowTone) }
+    val flowResult = FlowEngine.cleanupTranscript(
+        raw = flowInput,
+        removeFillers = settings.voiceSmartCleanup,
+        autoPunctuate = settings.voiceAutoPunctuate,
+        fixSelfCorrections = settings.voiceSmartCleanup,
+        tone = previewTone,
+        personalVocab = personalVocab,
+    )
+    val totalFillers = dictationHistory.sumOf { it.fillersRemoved }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -846,7 +1036,106 @@ private fun ToolsTab(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Text("Languages & Pro Tools", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Column {
+                Text("Languages & Flow Studio", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "${dictationHistory.size} dictations · $totalFillers fillers cut · ${personalVocab.size} vocab terms",
+                    fontSize = 12.sp,
+                    color = Color(0xFF64748B),
+                )
+            }
+        }
+
+        item {
+            Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Voice Cleanup & Tone Studio", fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(
+                        value = flowInput,
+                        onValueChange = { flowInput = it },
+                        label = { Text("Rough speech or draft") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FlowTone.entries.forEach { t ->
+                            FilterChip(
+                                selected = previewTone == t,
+                                onClick = { previewTone = t },
+                                label = { Text(t.label, maxLines = 1) },
+                            )
+                        }
+                    }
+                    Text(
+                        flowResult.cleaned.ifBlank { "Type rough text above to preview." },
+                        fontSize = 13.sp,
+                        color = Color(0xFF0F172A),
+                    )
+                    Text(
+                        "${flowResult.fillersRemoved} fillers · ${flowResult.correctionsApplied} fixes · ${flowResult.wordsSaved} words saved",
+                        fontSize = 11.sp,
+                        color = Color(0xFF64748B),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { if (flowResult.cleaned.isNotBlank()) onInsertToTest(flowResult.cleaned) }) {
+                            Text("Insert in Test Box")
+                        }
+                        OutlinedButton(onClick = { onUpdateSettings(settings.copy(flowTone = previewTone)) }) {
+                            Text("Set Default")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Personal Vocabulary", fontWeight = FontWeight.SemiBold)
+                    Text("Protected from autocorrect and exact-cased in voice cleanup.", fontSize = 12.sp, color = Color(0xFF64748B))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(value = vocabInput, onValueChange = { vocabInput = it }, label = { Text("Add term") }, modifier = Modifier.weight(1f))
+                        Button(onClick = {
+                            if (vocabInput.isNotBlank()) {
+                                onAddVocab(vocabInput.trim())
+                                vocabInput = ""
+                            }
+                        }) { Text("Add") }
+                    }
+                    personalVocab.forEach { term ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(term, modifier = Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            IconButton(onClick = { onDeleteVocab(term) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color(0xFF94A3B8))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (dictationHistory.isNotEmpty()) {
+            item {
+                Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Recent Dictations", fontWeight = FontWeight.SemiBold)
+                            TextButton(onClick = onClearHistory) { Text("Clear", color = Color(0xFFDC2626)) }
+                        }
+                        dictationHistory.take(10).forEach { entry ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(entry.cleaned, fontSize = 13.sp, maxLines = 2)
+                                    Text("${entry.tone.label} · ${entry.fillersRemoved} fillers cut", fontSize = 11.sp, color = Color(0xFF64748B))
+                                }
+                                TextButton(onClick = { onInsertToTest(entry.cleaned) }) { Text("Insert") }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         item {
@@ -957,6 +1246,8 @@ private fun SettingsTab(
     settings: KeyboardSettings,
     feedback: FeedbackEngine,
     learnedCount: Int,
+    micGranted: Boolean,
+    onRequestMic: () -> Unit,
     onUpdate: (KeyboardSettings) -> Unit,
     onClearWords: () -> Unit,
 ) {
@@ -966,6 +1257,68 @@ private fun SettingsTab(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { Text("Settings & Privacy", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+
+        item {
+            Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Voice Dictation & Quill Flow", fontWeight = FontWeight.SemiBold)
+                    ToggleRow("Show Mic icon on toolbar", settings.showToolbarMicIcon) { onUpdate(settings.copy(showToolbarMicIcon = it)) }
+                    ToggleRow("Smart filler & correction cleanup", settings.voiceSmartCleanup) { onUpdate(settings.copy(voiceSmartCleanup = it)) }
+                    ToggleRow("Auto-punctuate & capitalize", settings.voiceAutoPunctuate) { onUpdate(settings.copy(voiceAutoPunctuate = it)) }
+                    ToggleRow("Whisper Mode (quiet pause)", settings.voiceWhisperMode) { onUpdate(settings.copy(voiceWhisperMode = it)) }
+                    ToggleRow("In-app floating dictation bubble", settings.floatingBubbleEnabled) { onUpdate(settings.copy(floatingBubbleEnabled = it)) }
+                    Text("Default tone", fontSize = 12.sp, color = Color(0xFF475569))
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FlowTone.entries.forEach { t ->
+                            FilterChip(
+                                selected = settings.flowTone == t,
+                                onClick = { onUpdate(settings.copy(flowTone = t)) },
+                                label = { Text(t.label, maxLines = 1) },
+                            )
+                        }
+                    }
+                    Text("Voice language", fontSize = 12.sp, color = Color(0xFF475569))
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FlowEngine.voiceLanguages.forEach { (code, label) ->
+                            FilterChip(
+                                selected = settings.voiceLanguage == code,
+                                onClick = { onUpdate(settings.copy(voiceLanguage = code)) },
+                                label = { Text(label, maxLines = 1) },
+                            )
+                        }
+                    }
+                    OutlinedButton(onClick = onRequestMic, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (micGranted) "Microphone Permission Granted" else "Grant Microphone Permission")
+                    }
+                    Text(
+                        "Uses online speech recognition when enabled for higher accuracy, or falls back to on-device voice packs when offline.",
+                        fontSize = 11.sp,
+                        color = Color(0xFF64748B),
+                    )
+                }
+            }
+        }
+
+        item {
+            Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Connected Smart Typing", fontWeight = FontWeight.SemiBold)
+                    ToggleRow("Online smart suggestions", settings.onlineSuggestionsEnabled) { onUpdate(settings.copy(onlineSuggestionsEnabled = it)) }
+                    ToggleRow("Online voice accuracy", settings.onlineVoiceEnabled) { onUpdate(settings.copy(onlineVoiceEnabled = it)) }
+                    Text(
+                        "Fetches cached HTTPS word completions & next-word predictions when connected (English & Hinglish), with instant local fallback offline. Automatically paused in Incognito and password fields.",
+                        fontSize = 11.sp,
+                        color = Color(0xFF64748B),
+                    )
+                }
+            }
+        }
 
         item {
             Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
@@ -1068,7 +1421,7 @@ private fun SettingsTab(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Just Type — Native Android", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     Text("Developer: Vishal Rana · Made in India", fontSize = 13.sp, color = Color(0xFF334155))
-                    Text("No internet permission · Zero ads · All features free", fontSize = 12.sp, color = Color(0xFF64748B))
+                    Text("Online smart typing + offline fallback · Zero ads", fontSize = 12.sp, color = Color(0xFF64748B))
                 }
             }
         }

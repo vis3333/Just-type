@@ -135,6 +135,19 @@ export type FontStyleId =
 
 export type LongPressSettingsTarget = 'off' | 'any' | 'spacebar' | 'enter';
 
+export type FlowTone = 'natural' | 'casual' | 'professional' | 'structured' | 'concise';
+
+export interface DictationEntry {
+  id: string;
+  raw: string;
+  cleaned: string;
+  tone: FlowTone;
+  whisper: boolean;
+  fillersRemoved: number;
+  correctionsApplied: number;
+  createdAt: number;
+}
+
 export interface KeyboardSettings {
   themeId: string;
   layoutId: string;
@@ -171,6 +184,13 @@ export interface KeyboardSettings {
   appColorMode: 'light' | 'dark';
   incognitoMode: boolean;
   toolbarOrder: ('clipboard' | 'emoji' | 'fonts' | 'cursor' | 'snippets' | 'languages' | 'themes' | 'oneHand' | 'incognito')[];
+  flowTone: FlowTone;
+  voiceSmartCleanup: boolean;
+  voiceAutoPunctuate: boolean;
+  voiceWhisperMode: boolean;
+  voiceLanguage: string;
+  floatingBubbleEnabled: boolean;
+  showToolbarMicIcon: boolean;
 }
 
 export interface DebugEvent {

@@ -61,7 +61,8 @@ export function getPredictions(
   currentWord: string,
   prevWord: string,
   userWords: Record<string, number>,
-  limit = 4
+  limit = 4,
+  personalVocab: string[] = []
 ): string[] {
   const clean = currentWord.trim();
   const lower = clean.toLowerCase();
@@ -85,6 +86,23 @@ export function getPredictions(
   // Hinglish smart Devanagari suggestion right in the bar
   if (lang.id === 'hinglish' && HINGLISH_TO_DEVANAGARI[lower]) {
     push(HINGLISH_TO_DEVANAGARI[lower], 1200);
+  }
+
+  // Personal vocabulary gets top priority with exact casing
+  for (const term of personalVocab) {
+    const t = term.trim();
+    const tl = t.toLowerCase();
+    if (!t) continue;
+    if (tl === lower) {
+      push(t, 1300);
+    } else if (tl.startsWith(lower)) {
+      push(t, 1080 - (tl.length - lower.length) * 3);
+    } else if (lower.length >= 2 && Math.abs(tl.length - lower.length) <= 2) {
+      const dist = levenshtein(lower, tl);
+      if (dist <= (lower.length <= 4 ? 1 : 2)) {
+        push(t, 920 - dist * 100);
+      }
+    }
   }
 
   // User learned frequency dictionary
@@ -130,7 +148,8 @@ export function decodeGesturePath(
   points: GesturePoint[],
   keys: KeyRect[],
   lang: LanguagePack,
-  userWords: Record<string, number>
+  userWords: Record<string, number>,
+  personalVocab: string[] = []
 ): GestureMatchResult[] {
   if (points.length < 2 || keys.length === 0) return [];
 
@@ -179,6 +198,7 @@ export function decodeGesturePath(
   const pool = new Set<string>([
     ...lang.dictionary,
     ...Object.keys(userWords),
+    ...personalVocab.map((v) => v.trim()).filter((v) => v && !v.includes(' ')),
   ]);
 
   // Resample user gesture to N evenly spaced points for geometric shape comparison

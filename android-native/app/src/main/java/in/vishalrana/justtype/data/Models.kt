@@ -24,6 +24,14 @@ enum class LongPressSettingsTarget(val label: String) {
     ENTER("Enter"),
 }
 
+enum class FlowTone(val label: String) {
+    NATURAL("Natural"),
+    CASUAL("Casual"),
+    PROFESSIONAL("Professional"),
+    STRUCTURED("Structured"),
+    CONCISE("Concise"),
+}
+
 enum class KeyAction {
     CHAR,
     SHIFT,
@@ -133,6 +141,17 @@ data class SnippetItem(
     val expansion: String,
 )
 
+data class DictationEntry(
+    val id: String,
+    val raw: String,
+    val cleaned: String,
+    val tone: FlowTone = FlowTone.NATURAL,
+    val whisper: Boolean = false,
+    val fillersRemoved: Int = 0,
+    val correctionsApplied: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
 data class KeyboardSettings(
     val themeId: String = "one-ui-slate",
     val layoutId: String = "samsung-one-ui",
@@ -165,6 +184,15 @@ data class KeyboardSettings(
     val keyboardMode: KeyboardMode = KeyboardMode.STANDARD,
     val activeFontStyle: FontStyleId = FontStyleId.NORMAL,
     val incognitoMode: Boolean = false,
+    val flowTone: FlowTone = FlowTone.NATURAL,
+    val voiceSmartCleanup: Boolean = true,
+    val voiceAutoPunctuate: Boolean = true,
+    val voiceWhisperMode: Boolean = false,
+    val voiceLanguage: String = "auto",
+    val floatingBubbleEnabled: Boolean = false,
+    val showToolbarMicIcon: Boolean = true,
+    val onlineSuggestionsEnabled: Boolean = true,
+    val onlineVoiceEnabled: Boolean = true,
 )
 
 data class KeyHitRect(

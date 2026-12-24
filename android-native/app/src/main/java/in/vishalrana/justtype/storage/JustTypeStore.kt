@@ -50,6 +50,15 @@ class JustTypeStore(context: Context) {
                 keyboardMode = KeyboardMode.entries.firstOrNull { it.name == o.optString("keyboardMode") } ?: KeyboardMode.STANDARD,
                 activeFontStyle = FontStyleId.entries.firstOrNull { it.name == o.optString("activeFontStyle") } ?: FontStyleId.NORMAL,
                 incognitoMode = o.optBoolean("incognitoMode", false),
+                flowTone = FlowTone.entries.firstOrNull { it.name == o.optString("flowTone") } ?: FlowTone.NATURAL,
+                voiceSmartCleanup = o.optBoolean("voiceSmartCleanup", true),
+                voiceAutoPunctuate = o.optBoolean("voiceAutoPunctuate", true),
+                voiceWhisperMode = o.optBoolean("voiceWhisperMode", false),
+                voiceLanguage = o.optString("voiceLanguage", "auto"),
+                floatingBubbleEnabled = o.optBoolean("floatingBubbleEnabled", false),
+                showToolbarMicIcon = o.optBoolean("showToolbarMicIcon", true),
+                onlineSuggestionsEnabled = o.optBoolean("onlineSuggestionsEnabled", true),
+                onlineVoiceEnabled = o.optBoolean("onlineVoiceEnabled", true),
             )
         } catch (_: Exception) {
             KeyboardSettings()
@@ -89,6 +98,15 @@ class JustTypeStore(context: Context) {
             put("keyboardMode", s.keyboardMode.name)
             put("activeFontStyle", s.activeFontStyle.name)
             put("incognitoMode", s.incognitoMode)
+            put("flowTone", s.flowTone.name)
+            put("voiceSmartCleanup", s.voiceSmartCleanup)
+            put("voiceAutoPunctuate", s.voiceAutoPunctuate)
+            put("voiceWhisperMode", s.voiceWhisperMode)
+            put("voiceLanguage", s.voiceLanguage)
+            put("floatingBubbleEnabled", s.floatingBubbleEnabled)
+            put("showToolbarMicIcon", s.showToolbarMicIcon)
+            put("onlineSuggestionsEnabled", s.onlineSuggestionsEnabled)
+            put("onlineVoiceEnabled", s.onlineVoiceEnabled)
         }
         prefs.edit().putString("settings", o.toString()).apply()
     }
@@ -239,5 +257,61 @@ class JustTypeStore(context: Context) {
 
     fun clearUserWords() {
         prefs.edit().remove("user_words").apply()
+    }
+
+    fun loadPersonalVocab(): List<String> {
+        val raw = prefs.getString("personal_vocab", null)
+            ?: return listOf("Just Type", "Vishal Rana", "Hinglish", "iOS", "AMOLED")
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i -> arr.optString(i).trim().takeIf { it.isNotEmpty() } }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun savePersonalVocab(items: List<String>) {
+        val arr = JSONArray()
+        items.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.forEach { arr.put(it) }
+        prefs.edit().putString("personal_vocab", arr.toString()).apply()
+    }
+
+    fun loadDictationHistory(): List<DictationEntry> {
+        val raw = prefs.getString("dictation_history", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                DictationEntry(
+                    id = o.optString("id", "dict-$i"),
+                    raw = o.optString("raw", ""),
+                    cleaned = o.optString("cleaned", ""),
+                    tone = FlowTone.entries.firstOrNull { it.name == o.optString("tone") } ?: FlowTone.NATURAL,
+                    whisper = o.optBoolean("whisper", false),
+                    fillersRemoved = o.optInt("fillersRemoved", 0),
+                    correctionsApplied = o.optInt("correctionsApplied", 0),
+                    createdAt = o.optLong("createdAt", 0L),
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveDictationHistory(items: List<DictationEntry>) {
+        val arr = JSONArray()
+        items.take(40).forEach { d ->
+            arr.put(JSONObject().apply {
+                put("id", d.id)
+                put("raw", d.raw)
+                put("cleaned", d.cleaned)
+                put("tone", d.tone.name)
+                put("whisper", d.whisper)
+                put("fillersRemoved", d.fillersRemoved)
+                put("correctionsApplied", d.correctionsApplied)
+                put("createdAt", d.createdAt)
+            })
+        }
+        prefs.edit().putString("dictation_history", arr.toString()).apply()
     }
 }

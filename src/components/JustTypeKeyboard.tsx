@@ -8,12 +8,15 @@ import {
   EyeOff,
   Globe,
   Hand,
+  Mic,
+  MicOff,
   MoveHorizontal,
   Palette,
   RotateCcw,
   Smile,
   Sparkles,
   Type,
+  VolumeX,
   X,
   Zap,
 } from 'lucide-react';
@@ -23,6 +26,7 @@ import {
   ClipboardItem,
   CustomLayout,
   DebugEvent,
+  FlowTone,
   FontStyleId,
   GesturePoint,
   KeyDef,
@@ -32,10 +36,12 @@ import {
   LanguageId,
   SnippetItem,
 } from '../types/keyboard';
+import { VoiceDictationState } from '../hooks/useVoiceDictation';
 import { playKeySound, triggerHaptic } from '../utils/audioHaptics';
+import { cleanupTranscript, FLOW_TONES } from '../utils/flowEngine';
 import { decodeGesturePath } from '../utils/predictionEngine';
 
-type DrawerPanel = 'none' | 'emoji' | 'clipboard' | 'fonts' | 'cursor' | 'snippets' | 'languages';
+type DrawerPanel = 'none' | 'emoji' | 'clipboard' | 'fonts' | 'cursor' | 'snippets' | 'languages' | 'voice';
 
 interface JustTypeKeyboardProps {
   theme: KeyboardTheme;
@@ -59,6 +65,11 @@ interface JustTypeKeyboardProps {
   onSwitchThemeQuick: () => void;
   onOpenSettings?: () => void;
   onLogEvent?: (kind: DebugEvent['kind'], detail: string, latencyMs: number) => void;
+  personalVocab?: string[];
+  voiceState?: VoiceDictationState;
+  onToggleVoice?: () => void;
+  onApplyToneToEditor?: (tone: FlowTone) => void;
+  onInsertCleanedTranscript?: (raw: string, tone: FlowTone) => void;
   previewOnly?: boolean;
 }
 
@@ -84,11 +95,17 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
   onSwitchThemeQuick,
   onOpenSettings,
   onLogEvent,
+  personalVocab = [],
+  voiceState,
+  onToggleVoice,
+  onApplyToneToEditor,
+  onInsertCleanedTranscript,
   previewOnly = false,
 }) => {
   const [layer, setLayer] = useState<'alpha' | 'sym1' | 'sym2'>('alpha');
   const [drawer, setDrawer] = useState<DrawerPanel>('none');
   const [emojiCat, setEmojiCat] = useState('smileys');
+  const [roughSpeech, setRoughSpeech] = useState('');
   const [pressedKeyId, setPressedKeyId] = useState<string | null>(null);
   const [popupKey, setPopupKey] = useState<{ label: string; x: number; y: number } | null>(null);
   const [gestureResults, setGestureResults] = useState<string[]>([]);
@@ -647,7 +664,7 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
       }
     }
 
-    const matches = decodeGesturePath(pts, rects, langPack, userWords);
+    const matches = decodeGesturePath(pts, rects, langPack, userWords, personalVocab);
     const latency = Math.round((performance.now() - start) * 100) / 100;
     if (matches.length > 0) {
       const topWord = matches[0].word;
@@ -773,6 +790,9 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
             {[
               ...(settings.showToolbarEmojiIcon !== false
                 ? [{ id: 'emoji' as const, icon: Smile, title: 'Emoji & symbols' }]
+                : []),
+              ...(settings.showToolbarMicIcon !== false
+                ? [{ id: 'voice' as const, icon: voiceState?.listening ? MicOff : Mic, title: 'Voice & Flow studio' }]
                 : []),
               { id: 'clipboard' as const, icon: Clipboard, title: 'Clipboard manager' },
               { id: 'fonts' as const, icon: Type, title: 'Fancy fonts' },
@@ -918,6 +938,7 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
           <div className="flex items-center justify-between mb-2">
             <span className="text-[12px] font-semibold" style={{ color: theme.keyText }}>
               {drawer === 'emoji' && 'Emoji, Bharat & Symbols'}
+              {drawer === 'voice' && 'Voice Dictation & Flow Cleanup'}
               {drawer === 'clipboard' && 'Offline Clipboard'}
               {drawer === 'fonts' && 'Fancy Unicode Fonts'}
               {drawer === 'cursor' && 'Text Navigation Pad'}
@@ -1105,6 +1126,140 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
                   </button>
                 );
               })}
+            </div>
+          )}
+
+          {drawer === 'voice' && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    feedback(true);
+                    onToggleVoice?.();
+                  }}
+                  className="px-3 py-1.5 rounded-lg text-[12px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  style={{
+                    background: voiceState?.listening ? '#e11d48' : theme.accentBg,
+                    color: voiceState?.listening ? '#ffffff' : theme.accentText,
+                  }}
+                >
+                  {voiceState?.listening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                  {voiceState?.listening ? 'Stop Listening' : 'Start Dictation'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    feedback(true);
+                    onUpdateSetting('voiceWhisperMode', !settings.voiceWhisperMode);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0"
+                  style={{
+                    background: settings.voiceWhisperMode ? '#4f46e5' : theme.keyBg,
+                    color: settings.voiceWhisperMode ? '#ffffff' : theme.keyText,
+                  }}
+                >
+                  <VolumeX className="w-3 h-3" />
+                  Whisper
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    feedback(true);
+                    onUpdateSetting('voiceSmartCleanup', !settings.voiceSmartCleanup);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0"
+                  style={{
+                    background: settings.voiceSmartCleanup ? theme.accentBg : theme.keyBg,
+                    color: settings.voiceSmartCleanup ? theme.accentText : theme.keyText,
+                  }}
+                >
+                  Cleanup {settings.voiceSmartCleanup ? 'On' : 'Off'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    feedback(true);
+                    onApplyToneToEditor?.(settings.flowTone);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 ml-auto"
+                  style={{ background: theme.specialKeyBg, color: theme.specialKeyText }}
+                >
+                  <Sparkles className="w-3 h-3" />
+                  Rewrite Editor
+                </button>
+              </div>
+
+              {(voiceState?.interim || voiceState?.error) && (
+                <div
+                  className="px-2.5 py-1.5 rounded-lg text-[11px]"
+                  style={{ background: theme.keyBg, color: voiceState?.error ? '#f43f5e' : theme.keyText }}
+                >
+                  {voiceState?.error || voiceState?.interim}
+                </div>
+              )}
+
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                {FLOW_TONES.map((t) => {
+                  const active = settings.flowTone === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        feedback(true);
+                        onUpdateSetting('flowTone', t.id);
+                      }}
+                      className="px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0"
+                      style={{
+                        background: active ? theme.accentBg : theme.keyBg,
+                        color: active ? theme.accentText : theme.keyText,
+                      }}
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={roughSpeech}
+                  onChange={(e) => setRoughSpeech(e.target.value)}
+                  placeholder='Paste rough speech: "um meet at 3, actually no, 4 pm comma okay"'
+                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg text-[12px] border focus:outline-none"
+                  style={{
+                    background: theme.keyBg,
+                    color: theme.keyText,
+                    borderColor: theme.borderColor,
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!roughSpeech.trim()) return;
+                    feedback(false);
+                    if (onInsertCleanedTranscript) {
+                      onInsertCleanedTranscript(roughSpeech, settings.flowTone);
+                    } else {
+                      const res = cleanupTranscript(roughSpeech, {
+                        removeFillers: settings.voiceSmartCleanup,
+                        autoPunctuate: settings.voiceAutoPunctuate,
+                        fixSelfCorrections: settings.voiceSmartCleanup,
+                        tone: settings.flowTone,
+                        personalVocab,
+                      });
+                      if (res.cleaned) onInsertText(`${res.cleaned} `, 'command');
+                    }
+                    setRoughSpeech('');
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0"
+                  style={{ background: theme.accentBg, color: theme.accentText }}
+                >
+                  Clean & Insert
+                </button>
+              </div>
             </div>
           )}
         </div>
