@@ -25,13 +25,28 @@ jobs:
 
       - name: Configure Android SDK and build native Kotlin APK
         working-directory: android-native
+        shell: bash
         run: |
+          set -o pipefail
           SDK_PATH="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "sdk.dir=$SDK_PATH" > local.properties
           if [ -x "$SDK_PATH/cmdline-tools/latest/bin/sdkmanager" ]; then
             yes | "$SDK_PATH/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
-          gradle assembleDebug --no-daemon
+          gradle assembleDebug --no-daemon --console=plain --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-build.log" || {
+            echo "::group::Kotlin / Gradle Error Summary"
+            grep -E "^(e: |FAILURE:|\* What went wrong:|> Could not|> Compilation error|Caused by:)" -A 2 "$RUNNER_TEMP/gradle-build.log" | tail -n 80 || true
+            echo "::endgroup::"
+            exit 1
+          }
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: gradle-build-log
+          path: ${{ runner.temp }}/gradle-build.log
+          if-no-files-found: ignore
 
       - name: Copy APK to root
         run: cp android-native/app/build/outputs/apk/debug/app-debug.apk just-type.apk

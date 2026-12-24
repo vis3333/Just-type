@@ -141,13 +141,13 @@ private fun JustTypeStudioApp(store: JustTypeStore, feedback: FeedbackEngine) {
                 )
                 StudioTab.LAYOUTS -> LayoutsTab(
                     settings = settings,
-                    onUpdate = ::updateSettings,
+                    onUpdate = { updateSettings(it) },
                 )
                 StudioTab.TOOLS -> ToolsTab(
                     settings = settings,
                     snippets = snippets,
                     clips = clips,
-                    onUpdateSettings = ::updateSettings,
+                    onUpdateSettings = { updateSettings(it) },
                     onAddSnippet = { tr, ex ->
                         val next = listOf(SnippetItem("sn-${System.currentTimeMillis()}", tr, ex)) + snippets.filterNot { it.trigger == tr }
                         snippets = next
@@ -173,7 +173,7 @@ private fun JustTypeStudioApp(store: JustTypeStore, feedback: FeedbackEngine) {
                     settings = settings,
                     feedback = feedback,
                     learnedCount = store.loadUserWords().size,
-                    onUpdate = ::updateSettings,
+                    onUpdate = { updateSettings(it) },
                     onClearWords = { store.clearUserWords() },
                 )
             }

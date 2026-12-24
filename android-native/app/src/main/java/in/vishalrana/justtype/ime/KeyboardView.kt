@@ -78,7 +78,6 @@ class KeyboardView(context: Context) : View(context) {
 
     private var pressedKey: KeyDef? = null
     private var pressedRect: RectF? = null
-    private var activePointerId = -1
     private val gesturePoints = mutableListOf<GesturePoint>()
     private var isGesturing = false
     private var spaceStartX = 0f
@@ -160,7 +159,8 @@ class KeyboardView(context: Context) : View(context) {
             return layout.rows
         }
 
-        val scriptRows = if (shiftState != 0 && langPack.shiftRows != null) langPack.shiftRows!! else langPack.rows
+        val shiftRows = langPack.shiftRows
+        val scriptRows = if (shiftState != 0 && shiftRows != null) shiftRows else langPack.rows
         val bottomRow = layout.rows.last()
         return listOf(
             scriptRows[0].mapIndexed { i, c -> KeyDef("lg-0-$i", c, c, langPack.secondaryHints[c]) },
@@ -517,10 +517,11 @@ class KeyboardView(context: Context) : View(context) {
             canvas.drawRoundRect(rectF, radius, radius, borderPaint)
         }
 
-        if (settings.showSecondaryHints && key.secondary != null && !compact) {
+        val secondaryHint = key.secondary
+        if (settings.showSecondaryHints && secondaryHint != null && !compact) {
             hintPaint.color = theme.keySecondaryText
             hintPaint.textSize = dp(9.5f)
-            canvas.drawText(key.secondary, right - dp(4.5f), top + dp(11.5f) + yOff, hintPaint)
+            canvas.drawText(secondaryHint, right - dp(4.5f), top + dp(11.5f) + yOff, hintPaint)
         }
 
         textPaint.color = when {
@@ -557,7 +558,6 @@ class KeyboardView(context: Context) : View(context) {
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                activePointerId = event.getPointerId(0)
                 longPressTriggered = false
                 isGesturing = false
                 spaceDragged = false
@@ -610,10 +610,11 @@ class KeyboardView(context: Context) : View(context) {
                         gesturePoints.add(GesturePoint(x, y))
                     }
 
-                    if (hit.key.action == KeyAction.CHAR && hit.key.secondary != null && settings.showSecondaryHints) {
-                        val sec = hit.key.secondary
+                    val sec = hit.key.secondary
+                    if (hit.key.action == KeyAction.CHAR && sec != null && settings.showSecondaryHints) {
+                        val hitKeyId = hit.key.id
                         val r = Runnable {
-                            if (!isGesturing && pressedKey?.id == hit.key.id) {
+                            if (!isGesturing && pressedKey?.id == hitKeyId) {
                                 longPressTriggered = true
                                 listener?.onFeedback(true)
                                 listener?.onInsertText(sec, false)
@@ -655,7 +656,12 @@ class KeyboardView(context: Context) : View(context) {
                     val last = gesturePoints.lastOrNull()
                     if (last == null || hypot(x - last.x, y - last.y) >= dp(5f)) {
                         gesturePoints.add(GesturePoint(x, y))
-                        val total = gesturePoints.zipWithNext { a, b -> hypot(b.x - a.x, b.y - a.y) }.sum()
+                        var total = 0f
+                        for (i in 1 until gesturePoints.size) {
+                            val a = gesturePoints[i - 1]
+                            val b = gesturePoints[i]
+                            total += hypot(b.x - a.x, b.y - a.y)
+                        }
                         if (total >= dp(24f)) {
                             isGesturing = true
                             cancelLongPress()
