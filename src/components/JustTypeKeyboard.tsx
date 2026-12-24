@@ -1304,6 +1304,8 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
                           border: `${theme.borderWidth}px solid ${theme.borderColor}`,
                           boxShadow: isPressed ? 'none' : elevationShadow,
                           opacity: theme.keyOpacity,
+                          backdropFilter: theme.keyOpacity < 0.99 ? 'blur(10px)' : undefined,
+                          WebkitBackdropFilter: theme.keyOpacity < 0.99 ? 'blur(10px)' : undefined,
                           fontSize:
                             key.label.length > 2 && key.action !== 'space'
                               ? `${Math.round(12 * settings.labelScale)}px`

@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import `in`.vishalrana.justtype.data.*
 import `in`.vishalrana.justtype.engine.FeedbackEngine
 import `in`.vishalrana.justtype.storage.JustTypeStore
+import kotlin.random.Random
 
 class MainActivity : ComponentActivity() {
     private val pendingTab = mutableStateOf<StudioTab?>(null)
@@ -158,6 +159,7 @@ private fun JustTypeStudioApp(
                     settings = settings,
                     customThemes = customThemes,
                     onSelectTheme = { id -> updateSettings(settings.copy(themeId = id)) },
+                    onUpdateSettings = { updateSettings(it) },
                     onCreateTheme = { t ->
                         val next = listOf(t) + customThemes
                         customThemes = next
@@ -315,22 +317,139 @@ private fun SetupTab(
     }
 }
 
+private val STUDIO_SWATCHES = listOf(
+    "#000000", "#0F172A", "#1E293B", "#334155", "#64748B", "#CBD5E1", "#E2E8F0", "#FFFFFF",
+    "#1D4ED8", "#2563EB", "#0F766E", "#10B981", "#A3E635", "#EA580C", "#E11D48", "#7C3AED",
+)
+
+private val REMIX_ADJECTIVES = listOf("Velvet", "Arctic", "Ember", "Lunar", "Solar", "Nordic", "Saffron", "Alpine")
+private val REMIX_NOUNS = listOf("Slate", "Mint", "Indigo", "Quartz", "Carbon", "Sage", "Dusk", "Jade")
+
+private fun readableTextFor(bgColor: Int): Int {
+    val lum = AndroidColor.red(bgColor) * 0.299 + AndroidColor.green(bgColor) * 0.587 + AndroidColor.blue(bgColor) * 0.114
+    return if (lum < 145.0) AndroidColor.parseColor("#F8FAFC") else AndroidColor.parseColor("#0F172A")
+}
+
+private fun toHex(color: Int): String = String.format("#%06X", 0xFFFFFF and color)
+
+private fun remixThemePalette(mood: String): Triple<String, Map<String, String>, Boolean> {
+    val resolved = if (mood == "Surprise") listOf("Dark", "Light", "AMOLED", "Pastel").random() else mood
+    val baseHue = Random.nextFloat() * 360f
+    val accentHue = (baseHue + listOf(0f, 30f, 150f, 210f).random()) % 360f
+    val isDark = resolved == "Dark" || resolved == "AMOLED"
+    val name = "${REMIX_ADJECTIVES.random()} ${REMIX_NOUNS.random()}"
+
+    val bg: Int
+    val toolbar: Int
+    val key: Int
+    val special: Int
+    val accent: Int
+    when (resolved) {
+        "AMOLED" -> {
+            bg = AndroidColor.BLACK
+            toolbar = AndroidColor.HSVToColor(floatArrayOf(baseHue, 0.2f, 0.04f))
+            key = AndroidColor.HSVToColor(floatArrayOf(baseHue, 0.22f, 0.10f))
+            special = AndroidColor.HSVToColor(floatArrayOf(baseHue, 0.22f, 0.06f))
+            accent = AndroidColor.HSVToColor(floatArrayOf(accentHue, 0.80f, 0.88f))
+        }
+        "Light" -> {
+            bg = AndroidColor.HSVToColor(floatArrayOf(baseHue, 0.10f, 0.90f))
+            toolbar = AndroidColor.HSVToColor(floatArrayOf(baseHue, 0.08f, 0.94f))
+            key = AndroidColor.WHITE
+            special = AndroidColor.HSVToColor(floatArrayOf(baseHue, 0.14f, 0.81f))
+            accent = AndroidColor.HSVToColor(floatArrayOf(accentHue, 0.78f, 0.76f))
+        }
+        "Pastel" -> {
+            bg = AndroidColor.HSVToColor(floatArrayOf(baseHue, 0.18f, 0.95f))
+            toolbar = AndroidColor.HSVToColor(floatArrayOf(baseHue, 0.14f, 0.98f))
+            key = AndroidColor.WHITE
+            special = AndroidColor.HSVToColor(floatArrayOf(baseHue, 0.22f, 0.87f))
+            accent = AndroidColor.HSVToColor(floatArrayOf(accentHue, 0.56f, 0.84f))
+        }
+        else -> {
+            bg = AndroidColor.HSVToColor(floatArrayOf(baseHue, 0.28f, 0.12f))
+            toolbar = AndroidColor.HSVToColor(floatArrayOf(baseHue, 0.26f, 0.10f))
+            key = AndroidColor.HSVToColor(floatArrayOf(baseHue, 0.24f, 0.21f))
+            special = AndroidColor.HSVToColor(floatArrayOf(baseHue, 0.24f, 0.15f))
+            accent = AndroidColor.HSVToColor(floatArrayOf(accentHue, 0.74f, 0.88f))
+        }
+    }
+    return Triple(
+        name,
+        mapOf(
+            "BG" to toHex(bg),
+            "Toolbar" to toHex(toolbar),
+            "Key" to toHex(key),
+            "Special" to toHex(special),
+            "Accent" to toHex(accent),
+        ),
+        isDark,
+    )
+}
+
 @Composable
 private fun ThemesTab(
     settings: KeyboardSettings,
     customThemes: List<KeyboardTheme>,
     onSelectTheme: (String) -> Unit,
+    onUpdateSettings: (KeyboardSettings) -> Unit,
     onCreateTheme: (KeyboardTheme) -> Unit,
     onDeleteTheme: (String) -> Unit,
 ) {
     var showCreator by remember { mutableStateOf(false) }
-    var newName by remember { mutableStateOf("My Custom Theme") }
-    var newBgHex by remember { mutableStateOf("#111827") }
-    var newKeyHex by remember { mutableStateOf("#1F2937") }
-    var newAccentHex by remember { mutableStateOf("#2563EB") }
-    var newRadius by remember { mutableFloatStateOf(10f) }
+    var newName by remember { mutableStateOf("My Custom Skin") }
+    var newBgHex by remember { mutableStateOf("#1A1B26") }
+    var newToolbarHex by remember { mutableStateOf("#16161E") }
+    var newKeyHex by remember { mutableStateOf("#24283B") }
+    var newSpecialHex by remember { mutableStateOf("#1F2335") }
+    var newAccentHex by remember { mutableStateOf("#7AA2F7") }
+    var activeSlot by remember { mutableStateOf("Accent") }
+    var remixMood by remember { mutableStateOf("Surprise") }
+
+    var newRadius by remember { mutableFloatStateOf(9f) }
+    var newGap by remember { mutableFloatStateOf(4.5f) }
+    var newElevation by remember { mutableFloatStateOf(1f) }
+    var newBorder by remember { mutableFloatStateOf(1f) }
+    var useMono by remember { mutableStateOf(false) }
 
     val allThemes = customThemes + BuiltInThemes.all
+
+    val previewBg = runCatching { AndroidColor.parseColor(newBgHex.trim()) }.getOrDefault(AndroidColor.parseColor("#1A1B26"))
+    val previewToolbar = runCatching { AndroidColor.parseColor(newToolbarHex.trim()) }.getOrDefault(previewBg)
+    val previewKey = runCatching { AndroidColor.parseColor(newKeyHex.trim()) }.getOrDefault(AndroidColor.parseColor("#24283B"))
+    val previewSpecial = runCatching { AndroidColor.parseColor(newSpecialHex.trim()) }.getOrDefault(previewBg)
+    val previewAccent = runCatching { AndroidColor.parseColor(newAccentHex.trim()) }.getOrDefault(AndroidColor.parseColor("#7AA2F7"))
+    val previewKeyText = readableTextFor(previewKey)
+    val previewIsDark = (AndroidColor.red(previewBg) * 0.299 + AndroidColor.green(previewBg) * 0.587 + AndroidColor.blue(previewBg) * 0.114) < 140.0
+
+    fun setSlotHex(hex: String) {
+        when (activeSlot) {
+            "BG" -> newBgHex = hex
+            "Toolbar" -> newToolbarHex = hex
+            "Key" -> newKeyHex = hex
+            "Special" -> newSpecialHex = hex
+            "Accent" -> newAccentHex = hex
+        }
+    }
+
+    fun getSlotHex(): String = when (activeSlot) {
+        "BG" -> newBgHex
+        "Toolbar" -> newToolbarHex
+        "Key" -> newKeyHex
+        "Special" -> newSpecialHex
+        else -> newAccentHex
+    }
+
+    fun applyRemix(mood: String) {
+        val (name, colors, _) = remixThemePalette(mood)
+        newName = name
+        newBgHex = colors["BG"] ?: newBgHex
+        newToolbarHex = colors["Toolbar"] ?: newToolbarHex
+        newKeyHex = colors["Key"] ?: newKeyHex
+        newSpecialHex = colors["Special"] ?: newSpecialHex
+        newAccentHex = colors["Accent"] ?: newAccentHex
+        showCreator = true
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -343,12 +462,17 @@ private fun ThemesTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
-                    Text("Themes", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Text("${allThemes.size} themes unlocked free", fontSize = 12.sp, color = Color(0xFF64748B))
+                Column(Modifier.weight(1f)) {
+                    Text("Theme Studio", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text("${allThemes.size} skins unlocked free", fontSize = 12.sp, color = Color(0xFF64748B))
                 }
-                Button(onClick = { showCreator = !showCreator }) {
-                    Text(if (showCreator) "Close" else "New Theme")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { applyRemix(remixMood) }) {
+                        Text("Remix")
+                    }
+                    Button(onClick = { showCreator = !showCreator }) {
+                        Text(if (showCreator) "Close" else "New Skin")
+                    }
                 }
             }
         }
@@ -357,51 +481,227 @@ private fun ThemesTab(
             item {
                 Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Create Custom Theme", fontWeight = FontWeight.SemiBold)
-                        OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("Theme name") }, modifier = Modifier.fillMaxWidth())
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(value = newBgHex, onValueChange = { newBgHex = it }, label = { Text("BG Hex") }, modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = newKeyHex, onValueChange = { newKeyHex = it }, label = { Text("Key Hex") }, modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = newAccentHex, onValueChange = { newAccentHex = it }, label = { Text("Accent") }, modifier = Modifier.weight(1f))
+                        Text("Advanced Theme Generator", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+
+                        // Live mini keyboard preview
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(previewBg))
+                                .padding(
+                                    start = settings.horizontalPaddingDp.coerceIn(0, 20).dp,
+                                    end = settings.horizontalPaddingDp.coerceIn(0, 20).dp,
+                                    top = 6.dp,
+                                    bottom = (6 + settings.bottomGesturePaddingDp.coerceIn(0, 24) / 2).dp,
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(newGap.dp),
+                        ) {
+                            if (settings.showToolbar) {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(22.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(previewToolbar))
+                                        .padding(horizontal = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("Toolbar", fontSize = 10.sp, color = Color(previewKeyText))
+                                    Text(if (settings.showToolbarThemeIcon) "Theme" else "Clean", fontSize = 10.sp, color = Color(previewAccent))
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(newGap.dp)) {
+                                listOf("Q", "W", "E", "R", "T", "Y").forEach { ch ->
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .height(26.dp)
+                                            .clip(RoundedCornerShape(newRadius.dp))
+                                            .background(Color(previewKey))
+                                            .border(
+                                                width = newBorder.dp,
+                                                color = if (previewIsDark) Color(0x28FFFFFF) else Color(0x220F172A),
+                                                shape = RoundedCornerShape(newRadius.dp),
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(ch, fontSize = 11.sp, color = Color(previewKeyText))
+                                    }
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(newGap.dp)) {
+                                Box(
+                                    Modifier.weight(1.2f).height(26.dp).clip(RoundedCornerShape(newRadius.dp)).background(Color(previewSpecial)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("?123", fontSize = 9.sp, color = Color(readableTextFor(previewSpecial)))
+                                }
+                                Box(
+                                    Modifier.weight(3f).height(26.dp).clip(RoundedCornerShape(newRadius.dp)).background(Color(previewKey)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("Just Type", fontSize = 10.sp, color = Color(previewKeyText))
+                                }
+                                Box(
+                                    Modifier.weight(1.3f).height(26.dp).clip(RoundedCornerShape(newRadius.dp)).background(Color(previewAccent)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("↵", fontSize = 11.sp, color = Color(readableTextFor(previewAccent)))
+                                }
+                            }
                         }
-                        Text("Key radius: ${newRadius.toInt()} dp", fontSize = 12.sp)
-                        Slider(value = newRadius, onValueChange = { newRadius = it }, valueRange = 2f..18f)
+
+                        OutlinedTextField(
+                            value = newName,
+                            onValueChange = { newName = it },
+                            label = { Text("Skin name") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        // Auto Remix Moods
+                        Text("Remix mood", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color(0xFF475569))
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf("Surprise", "Dark", "Light", "AMOLED", "Pastel").forEach { mood ->
+                                FilterChip(
+                                    selected = remixMood == mood,
+                                    onClick = {
+                                        remixMood = mood
+                                        applyRemix(mood)
+                                    },
+                                    label = { Text(mood, maxLines = 1) },
+                                )
+                            }
+                        }
+
+                        // Key Shape Presets
+                        Text("Key shape preset", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color(0xFF475569))
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf("Rounded", "Flat", "Pill", "Outlined", "3D", "Sharp", "Seamless").forEach { style ->
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        when (style) {
+                                            "Rounded" -> { newRadius = 10f; newGap = 4.5f; newElevation = 1f; newBorder = 1f }
+                                            "Flat" -> { newRadius = 8f; newGap = 4.5f; newElevation = 0f; newBorder = 0f }
+                                            "Pill" -> { newRadius = 18f; newGap = 5f; newElevation = 1f; newBorder = 0f }
+                                            "Outlined" -> { newRadius = 9f; newGap = 4.5f; newElevation = 0f; newBorder = 2f }
+                                            "3D" -> { newRadius = 7f; newGap = 5.5f; newElevation = 3f; newBorder = 1f }
+                                            "Sharp" -> { newRadius = 2f; newGap = 4f; newElevation = 0f; newBorder = 1f }
+                                            "Seamless" -> { newRadius = 4f; newGap = 1.5f; newElevation = 0f; newBorder = 0f }
+                                        }
+                                    },
+                                    label = { Text(style, maxLines = 1) },
+                                )
+                            }
+                        }
+
+                        // Color Slot Selector + Swatch Grid
+                        Text("Color grid · $activeSlot", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color(0xFF475569))
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf("BG", "Toolbar", "Key", "Special", "Accent").forEach { slot ->
+                                FilterChip(
+                                    selected = activeSlot == slot,
+                                    onClick = { activeSlot = slot },
+                                    label = { Text(slot, maxLines = 1) },
+                                )
+                            }
+                        }
+                        STUDIO_SWATCHES.chunked(8).forEach { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                row.forEach { hex ->
+                                    val cInt = AndroidColor.parseColor(hex)
+                                    val isSel = getSlotHex().equals(hex, ignoreCase = true)
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .height(28.dp)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(Color(cInt))
+                                            .border(
+                                                width = if (isSel) 2.dp else 1.dp,
+                                                color = if (isSel) Color(0xFF2563EB) else Color(0x33000000),
+                                                shape = RoundedCornerShape(7.dp),
+                                            )
+                                            .clickable { setSlotHex(hex) }
+                                    )
+                                }
+                            }
+                        }
+                        OutlinedTextField(
+                            value = getSlotHex(),
+                            onValueChange = { setSlotHex(it) },
+                            label = { Text("$activeSlot Hex") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        // Geometry & Padding Sliders
+                        Text("Corner rounding: ${newRadius.toInt()} dp", fontSize = 12.sp, color = Color(0xFF475569))
+                        Slider(value = newRadius, onValueChange = { newRadius = it }, valueRange = 0f..20f)
+                        Text("Key spacing (gap): ${String.format("%.1f", newGap)} dp", fontSize = 12.sp, color = Color(0xFF475569))
+                        Slider(value = newGap, onValueChange = { newGap = it }, valueRange = 1f..10f)
+                        Text("Shadow elevation: ${newElevation.toInt()} dp", fontSize = 12.sp, color = Color(0xFF475569))
+                        Slider(value = newElevation, onValueChange = { newElevation = it }, valueRange = 0f..4f)
+                        Text("Border width: ${String.format("%.1f", newBorder)} dp", fontSize = 12.sp, color = Color(0xFF475569))
+                        Slider(value = newBorder, onValueChange = { newBorder = it }, valueRange = 0f..3f)
+                        Text("Side padding: ${settings.horizontalPaddingDp} dp", fontSize = 12.sp, color = Color(0xFF475569))
+                        Slider(
+                            value = settings.horizontalPaddingDp.toFloat(),
+                            onValueChange = { onUpdateSettings(settings.copy(horizontalPaddingDp = it.toInt().coerceIn(0, 24))) },
+                            valueRange = 0f..24f,
+                        )
+                        Text("Bottom gesture-bar padding: ${settings.bottomGesturePaddingDp} dp", fontSize = 12.sp, color = Color(0xFF475569))
+                        Slider(
+                            value = settings.bottomGesturePaddingDp.toFloat(),
+                            onValueChange = { onUpdateSettings(settings.copy(bottomGesturePaddingDp = it.toInt().coerceIn(0, 40))) },
+                            valueRange = 0f..40f,
+                        )
+
+                        ToggleRow("Show top toolbar", settings.showToolbar) { onUpdateSettings(settings.copy(showToolbar = it)) }
+                        ToggleRow("Use monospace key font", useMono) { useMono = it }
+
                         Button(
                             onClick = {
-                                val bg = runCatching { AndroidColor.parseColor(newBgHex.trim()) }.getOrDefault(AndroidColor.parseColor("#111827"))
-                                val key = runCatching { AndroidColor.parseColor(newKeyHex.trim()) }.getOrDefault(AndroidColor.parseColor("#1F2937"))
-                                val acc = runCatching { AndroidColor.parseColor(newAccentHex.trim()) }.getOrDefault(AndroidColor.parseColor("#2563EB"))
-                                val isDark = (AndroidColor.red(key) * 0.299 + AndroidColor.green(key) * 0.587 + AndroidColor.blue(key) * 0.114) < 140
-                                val txt = if (isDark) AndroidColor.WHITE else AndroidColor.parseColor("#0F172A")
                                 val theme = KeyboardTheme(
                                     id = "custom-${System.currentTimeMillis()}",
-                                    name = newName.trim().ifEmpty { "Custom Theme" },
+                                    name = newName.trim().ifEmpty { "Custom Skin" },
                                     family = "Custom",
-                                    isDark = isDark,
+                                    isDark = previewIsDark,
                                     isBuiltIn = false,
-                                    background = bg,
-                                    toolbarBg = bg,
-                                    keyBg = key,
-                                    keyPressedBg = acc,
-                                    keyText = txt,
-                                    keySecondaryText = if (isDark) AndroidColor.LTGRAY else AndroidColor.GRAY,
-                                    specialKeyBg = bg,
-                                    specialKeyText = txt,
-                                    accentBg = acc,
-                                    accentText = AndroidColor.WHITE,
-                                    borderColor = if (isDark) AndroidColor.argb(40, 255, 255, 255) else AndroidColor.argb(30, 0, 0, 0),
-                                    borderWidthDp = 1f,
+                                    background = previewBg,
+                                    toolbarBg = previewToolbar,
+                                    keyBg = previewKey,
+                                    keyPressedBg = previewAccent,
+                                    keyText = previewKeyText,
+                                    keySecondaryText = if (previewIsDark) AndroidColor.LTGRAY else AndroidColor.GRAY,
+                                    specialKeyBg = previewSpecial,
+                                    specialKeyText = readableTextFor(previewSpecial),
+                                    accentBg = previewAccent,
+                                    accentText = readableTextFor(previewAccent),
+                                    borderColor = if (previewIsDark) AndroidColor.argb(48, 255, 255, 255) else AndroidColor.argb(38, 15, 23, 42),
+                                    borderWidthDp = newBorder,
                                     keyRadiusDp = newRadius,
-                                    keyGapDp = 4.5f,
-                                    keyElevationDp = 1f,
-                                    gestureColor = acc,
+                                    keyGapDp = newGap,
+                                    keyElevationDp = newElevation,
+                                    gestureColor = previewAccent,
+                                    useMonoFont = useMono,
                                 )
                                 onCreateTheme(theme)
                                 showCreator = false
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("Save & Apply Theme")
+                            Text("Save & Apply Skin")
                         }
                     }
                 }

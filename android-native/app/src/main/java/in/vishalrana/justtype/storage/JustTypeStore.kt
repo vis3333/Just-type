@@ -43,6 +43,7 @@ class JustTypeStore(context: Context) {
                 hapticMs = o.optInt("hapticMs", 14),
                 keyPopupPreview = o.optBoolean("keyPopupPreview", true),
                 keyHeightDp = o.optDouble("keyHeightDp", 50.0).toFloat(),
+                horizontalPaddingDp = o.optInt("horizontalPaddingDp", 5).coerceIn(0, 24),
                 bottomGesturePaddingDp = o.optInt("bottomGesturePaddingDp", 6).coerceIn(0, 40),
                 longPressSettingsTarget = LongPressSettingsTarget.entries.firstOrNull { it.name == o.optString("longPressSettingsTarget") } ?: LongPressSettingsTarget.OFF,
                 longPressSettingsDelayMs = o.optInt("longPressSettingsDelayMs", 550).coerceIn(350, 900),
@@ -81,6 +82,7 @@ class JustTypeStore(context: Context) {
             put("hapticMs", s.hapticMs)
             put("keyPopupPreview", s.keyPopupPreview)
             put("keyHeightDp", s.keyHeightDp.toDouble())
+            put("horizontalPaddingDp", s.horizontalPaddingDp.coerceIn(0, 24))
             put("bottomGesturePaddingDp", s.bottomGesturePaddingDp.coerceIn(0, 40))
             put("longPressSettingsTarget", s.longPressSettingsTarget.name)
             put("longPressSettingsDelayMs", s.longPressSettingsDelayMs.coerceIn(350, 900))

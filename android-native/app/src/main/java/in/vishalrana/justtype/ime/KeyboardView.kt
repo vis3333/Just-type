@@ -197,7 +197,7 @@ class KeyboardView(context: Context) : View(context) {
         val gap = dp(theme.keyGapDp)
         val radius = dp(theme.keyRadiusDp)
         val keyH = dp(settings.keyHeightDp)
-        val padX = dp(5f)
+        val padX = dp(settings.horizontalPaddingDp.coerceIn(0, 24).toFloat())
 
         hitRects.clear()
         toolbarRects.clear()

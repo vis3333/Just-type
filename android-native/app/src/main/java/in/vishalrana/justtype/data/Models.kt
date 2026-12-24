@@ -158,6 +158,7 @@ data class KeyboardSettings(
     val hapticMs: Int = 14,
     val keyPopupPreview: Boolean = true,
     val keyHeightDp: Float = 50f,
+    val horizontalPaddingDp: Int = 5,
     val bottomGesturePaddingDp: Int = 6,
     val longPressSettingsTarget: LongPressSettingsTarget = LongPressSettingsTarget.OFF,
     val longPressSettingsDelayMs: Int = 550,
