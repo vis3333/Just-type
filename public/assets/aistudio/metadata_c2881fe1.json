@@ -1,0 +1,6 @@
+{
+  "name": "Just Type",
+  "description": "Offline-first customizable multilingual keyboard studio by Vishal Rana, Made in India. Features gesture typing, custom themes, custom layouts, smart predictions, fancy fonts, clipboard manager, and zero ads.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

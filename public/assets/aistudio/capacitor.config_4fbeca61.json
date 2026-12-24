@@ -1,0 +1,9 @@
+{
+  "appId": "in.vishalrana.justtype",
+  "appName": "Just Type",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#0f172a"
+  }
+}
