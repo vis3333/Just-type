@@ -20,6 +20,7 @@ enum class KeyboardMode(val label: String) {
 enum class LongPressSettingsTarget(val label: String) {
     OFF("Off"),
     ANY("Any key"),
+    COMMA("Comma (,)"),
     SPACEBAR("Spacebar"),
     ENTER("Enter"),
 }

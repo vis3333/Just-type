@@ -9,13 +9,25 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import `in`.vishalrana.justtype.data.SoundProfile
+import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.random.Random
 
+/**
+ * Low-latency key feedback engine using a single background executor and pre-allocated
+ * PCM AudioTracks so rapid typewriter typing never spawns threads or stutters.
+ */
 class FeedbackEngine(private val context: Context) {
     private val sampleRate = 22050
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "justtype-feedback").apply {
+            isDaemon = true
+            priority = Thread.MAX_PRIORITY - 1
+        }
+    }
+
     private val vibrator: Vibrator? by lazy {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
@@ -26,6 +38,9 @@ class FeedbackEngine(private val context: Context) {
         }
     }
 
+    private val trackCache = HashMap<Int, AudioTrack>()
+    private val trackLock = Any()
+
     fun playKeyFeedback(
         soundProfile: SoundProfile,
         volume: Float,
@@ -33,42 +48,77 @@ class FeedbackEngine(private val context: Context) {
         hapticMs: Int,
         isSpecial: Boolean,
     ) {
-        if (hapticsEnabled) vibrate(hapticMs)
+        if (hapticsEnabled) {
+            val dur = hapticMs.coerceIn(4, 50).toLong()
+            executor.execute { vibrate(dur) }
+        }
         if (soundProfile == SoundProfile.SILENT || volume <= 0.01f) return
-        Thread {
+        val vol = volume.coerceIn(0f, 1f)
+        executor.execute {
             try {
-                playSynthesized(soundProfile, volume.coerceIn(0f, 1f), isSpecial)
+                playPooled(soundProfile, vol, isSpecial)
             } catch (_: Exception) {
                 // ignore audio busy errors
             }
-        }.start()
-    }
-
-    private fun vibrate(ms: Int) {
-        val vib = vibrator ?: return
-        val dur = ms.coerceIn(4, 50).toLong()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vib.vibrate(VibrationEffect.createOneShot(dur, VibrationEffect.DEFAULT_AMPLITUDE))
-        } else {
-            @Suppress("DEPRECATION")
-            vib.vibrate(dur)
         }
     }
 
-    private fun playSynthesized(profile: SoundProfile, volume: Float, isSpecial: Boolean) {
-        val durationMs = if (profile == SoundProfile.THOCKY || profile == SoundProfile.WATER) 48 else 28
+    fun release() {
+        synchronized(trackLock) {
+            trackCache.values.forEach { track ->
+                try {
+                    track.release()
+                } catch (_: Exception) {
+                    // ignore
+                }
+            }
+            trackCache.clear()
+        }
+        executor.shutdownNow()
+    }
+
+    private fun vibrate(dur: Long) {
+        val vib = vibrator ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vib.vibrate(VibrationEffect.createOneShot(dur, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vib.vibrate(dur)
+            }
+        } catch (_: Exception) {
+            // ignore
+        }
+    }
+
+    private fun playPooled(profile: SoundProfile, volume: Float, isSpecial: Boolean) {
+        val key = profile.ordinal * 2 + if (isSpecial) 1 else 0
+        val track = synchronized(trackLock) {
+            trackCache.getOrPut(key) { buildStaticTrack(profile, isSpecial) }
+        }
+        if (track.state != AudioTrack.STATE_INITIALIZED) return
+        track.setVolume(volume)
+        if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+            track.stop()
+        }
+        track.reloadStaticData()
+        track.play()
+    }
+
+    private fun buildStaticTrack(profile: SoundProfile, isSpecial: Boolean): AudioTrack {
+        val durationMs = if (profile == SoundProfile.THOCKY || profile == SoundProfile.WATER) 44 else 24
         val count = sampleRate * durationMs / 1000
         val samples = ShortArray(count)
         val pitchShift = if (isSpecial) 0.8f else 1f
-        val gain = volume * 0.45f
+        val baseGain = 0.5f
 
         for (i in 0 until count) {
             val t = i.toFloat() / sampleRate
             val env = exp(-t * when (profile) {
-                SoundProfile.THOCKY -> 65f
-                SoundProfile.WATER -> 55f
-                SoundProfile.MECHANICAL, SoundProfile.TYPEWRITER -> 130f
-                else -> 110f
+                SoundProfile.THOCKY -> 72f
+                SoundProfile.WATER -> 60f
+                SoundProfile.MECHANICAL, SoundProfile.TYPEWRITER -> 145f
+                else -> 125f
             })
             val wave = when (profile) {
                 SoundProfile.CRISP -> sin(2.0 * PI * (820.0 - 520.0 * (i.toDouble() / count)) * pitchShift * t).toFloat()
@@ -86,10 +136,13 @@ class FeedbackEngine(private val context: Context) {
                 }
                 else -> sin(2.0 * PI * (330.0 - 180.0 * (i.toDouble() / count)) * pitchShift * t).toFloat()
             }
-            samples[i] = (wave * env * gain * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            samples[i] = (wave * env * baseGain * Short.MAX_VALUE)
+                .toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
         }
 
-        val track = AudioTrack.Builder()
+        return AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
@@ -106,10 +159,8 @@ class FeedbackEngine(private val context: Context) {
             .setBufferSizeInBytes(samples.size * 2)
             .setTransferMode(AudioTrack.MODE_STATIC)
             .build()
-
-        track.write(samples, 0, samples.size)
-        track.play()
-        Thread.sleep((durationMs + 25).toLong())
-        track.release()
+            .apply {
+                write(samples, 0, samples.size)
+            }
     }
 }

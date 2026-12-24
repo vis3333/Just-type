@@ -35,14 +35,22 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
     private var customThemes: List<KeyboardTheme> = emptyList()
     private var clips: List<ClipboardItem> = emptyList()
     private var snippets: List<SnippetItem> = emptyList()
-    private var userWords: Map<String, Int> = emptyMap()
+    private var userWords: MutableMap<String, Int> = mutableMapOf()
     private var personalVocab: List<String> = emptyList()
     private var dictationHistory: List<DictationEntry> = emptyList()
+    private var activeTheme: KeyboardTheme = BuiltInThemes.all.first()
+    private var activeLayout: CustomLayout = BuiltInLayouts.all.first()
+    private var activeLang: LanguagePack = Languages.byId("en")
+    private var currentPreds: List<String> = emptyList()
     private var speechRecognizer: SpeechRecognizer? = null
     private var voiceListening: Boolean = false
     private var voiceStatusText: String = ""
     private val uiHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "justtype-io").apply { isDaemon = true }
+    }
     private var onlineFetchRunnable: Runnable? = null
+    private var refreshRunnable: Runnable? = null
     private var lastOnlineKey: String = ""
     private var lastOnlineWords: List<String> = emptyList()
     private var shiftState: Int = 0
@@ -77,7 +85,11 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
         cm?.removePrimaryClipChangedListener(clipListener)
         onlineFetchRunnable?.let { uiHandler.removeCallbacks(it) }
         onlineFetchRunnable = null
+        refreshRunnable?.let { uiHandler.removeCallbacks(it) }
+        refreshRunnable = null
         onlineSuggestions.shutdown()
+        feedback.release()
+        ioExecutor.shutdownNow()
         stopVoiceDictation()
         speechRecognizer?.destroy()
         speechRecognizer = null
@@ -110,18 +122,56 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
         customThemes = store.loadCustomThemes()
         clips = store.loadClips()
         snippets = store.loadSnippets()
-        userWords = store.loadUserWords()
+        userWords = store.loadUserWords().toMutableMap()
         personalVocab = store.loadPersonalVocab()
         dictationHistory = store.loadDictationHistory()
+        syncCaches()
     }
+
+    private fun syncCaches() {
+        activeTheme = BuiltInThemes.byId(settings.themeId, customThemes)
+        activeLayout = BuiltInLayouts.byId(settings.layoutId)
+        activeLang = Languages.byId(settings.activeLanguage)
+    }
+
+    private fun learnWordAsync(word: String) {
+        if (settings.incognitoMode || isPasswordField) return
+        val clean = word.trim()
+        if (clean.length < 2 || clean.any { it.isDigit() }) return
+        userWords[clean] = (userWords[clean] ?: 0) + 1
+        val snapshot = HashMap(userWords)
+        ioExecutor.execute { store.saveUserWords(snapshot) }
+    }
+
+    private fun parseWordPair(before: String): Pair<String, String> {
+        if (before.isEmpty()) return "" to ""
+        var end = before.length
+        while (end > 0 && isWordBreak(before[end - 1])) {
+            // Trailing separator means cursor is starting a brand-new word
+            var pEnd = end
+            while (pEnd > 0 && isWordBreak(before[pEnd - 1])) pEnd--
+            var pStart = pEnd
+            while (pStart > 0 && !isWordBreak(before[pStart - 1])) pStart--
+            return "" to before.substring(pStart, pEnd)
+        }
+        var cStart = end
+        while (cStart > 0 && !isWordBreak(before[cStart - 1])) cStart--
+        val cur = before.substring(cStart, end)
+        var pEnd = cStart
+        while (pEnd > 0 && isWordBreak(before[pEnd - 1])) pEnd--
+        var pStart = pEnd
+        while (pStart > 0 && !isWordBreak(before[pStart - 1])) pStart--
+        val prev = before.substring(pStart, pEnd)
+        return cur to prev
+    }
+
+    private fun isWordBreak(ch: Char): Boolean =
+        ch.isWhitespace() || ch == '.' || ch == ',' || ch == '!' || ch == '?' || ch == ';' || ch == ':' || ch == '(' || ch == ')'
 
     private fun currentWordPair(): Pair<String, String> {
         val ic = currentInputConnection ?: return "" to ""
         val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
-        val parts = before.split(Regex("[\\s\\n.,!?;:()]+"))
-        val cur = parts.lastOrNull().orEmpty()
-        val prev = if (parts.size >= 2) parts[parts.size - 2] else ""
-        return cur to prev
+        return parseWordPair(before)
     }
 
     private fun shouldCapitalize(): Boolean {
@@ -145,58 +195,59 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
         return out.take(4)
     }
 
-    private fun refreshView() {
+    private fun refreshView(knownBefore: String? = null) {
         val kv = keyboardView ?: return
-        val theme = BuiltInThemes.byId(settings.themeId, customThemes)
-        val layout = BuiltInLayouts.byId(settings.layoutId)
-        val lang = Languages.byId(settings.activeLanguage)
-        val (curWord, prevWord) = currentWordPair()
-        val localPreds = if (isPasswordField) {
-            emptyList()
-        } else {
-            PredictionEngine.getPredictions(lang, curWord, prevWord, userWords, 4, personalVocab)
+        val effectiveSettings = if (isPasswordField) settings.copy(incognitoMode = true, showPredictions = false) else settings
+        if (isPasswordField || !settings.showPredictions) {
+            currentPreds = emptyList()
+            kv.updateState(activeTheme, activeLayout, effectiveSettings, emptyList(), clips, snippets, userWords, shiftState, personalVocab, voiceListening, voiceStatusText)
+            onlineFetchRunnable?.let { uiHandler.removeCallbacks(it) }
+            onlineSuggestions.cancelPending()
+            return
         }
 
-        val allowOnline = !isPasswordField &&
-            !settings.incognitoMode &&
-            settings.showPredictions &&
+        val before = knownBefore ?: currentInputConnection?.getTextBeforeCursor(48, 0)?.toString().orEmpty()
+        val (curWord, prevWord) = parseWordPair(before)
+        val localPreds = PredictionEngine.getPredictions(activeLang, curWord, prevWord, userWords, 4, personalVocab)
+
+        val allowOnline = !settings.incognitoMode &&
             settings.onlineSuggestionsEnabled &&
-            (lang.id == "en" || lang.id == "hinglish") &&
+            (activeLang.id == "en" || activeLang.id == "hinglish") &&
             (curWord.length >= 2 || prevWord.length >= 2)
 
-        val queryKey = "${lang.id}|${prevWord.lowercase()}|${curWord.lowercase()}"
+        val queryKey = "${activeLang.id}|${prevWord.lowercase()}|${curWord.lowercase()}"
         val onlineMatches = if (allowOnline) {
-            onlineSuggestions.getCached(lang.id, curWord, prevWord)
+            onlineSuggestions.getCached(activeLang.id, curWord, prevWord)
                 ?: if (queryKey == lastOnlineKey) lastOnlineWords else emptyList()
         } else {
             emptyList()
         }
 
-        val mergedPreds = if (isPasswordField) emptyList() else mergePredictions(localPreds, onlineMatches, curWord)
-        val effectiveSettings = if (isPasswordField) settings.copy(incognitoMode = true, showPredictions = false) else settings
-        kv.updateState(theme, layout, effectiveSettings, mergedPreds, clips, snippets, userWords, shiftState, personalVocab, voiceListening, voiceStatusText)
+        currentPreds = mergePredictions(localPreds, onlineMatches, curWord)
+        kv.updateState(activeTheme, activeLayout, effectiveSettings, currentPreds, clips, snippets, userWords, shiftState, personalVocab, voiceListening, voiceStatusText)
 
         onlineFetchRunnable?.let { uiHandler.removeCallbacks(it) }
         if (!allowOnline) {
             onlineSuggestions.cancelPending()
             return
         }
-        if (onlineSuggestions.getCached(lang.id, curWord, prevWord) != null) return
+        if (onlineSuggestions.getCached(activeLang.id, curWord, prevWord) != null) return
 
+        val langId = activeLang.id
         val r = Runnable {
-            onlineSuggestions.fetchSuggestions(lang.id, curWord, prevWord) { fetched ->
+            onlineSuggestions.fetchSuggestions(langId, curWord, prevWord) { fetched ->
                 uiHandler.post {
                     val (nowCur, nowPrev) = currentWordPair()
-                    val nowKey = "${settings.activeLanguage}|${nowPrev.lowercase()}|${nowCur.lowercase()}"
+                    val nowKey = "${activeLang.id}|${nowPrev.lowercase()}|${nowCur.lowercase()}"
                     if (nowKey == queryKey && !isPasswordField && !settings.incognitoMode && settings.onlineSuggestionsEnabled) {
                         lastOnlineKey = queryKey
                         lastOnlineWords = fetched
-                        val updated = mergePredictions(localPreds, fetched, curWord)
+                        currentPreds = mergePredictions(localPreds, fetched, curWord)
                         keyboardView?.updateState(
-                            BuiltInThemes.byId(settings.themeId, customThemes),
-                            BuiltInLayouts.byId(settings.layoutId),
+                            activeTheme,
+                            activeLayout,
                             settings,
-                            updated,
+                            currentPreds,
                             clips,
                             snippets,
                             userWords,
@@ -210,14 +261,15 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
             }
         }
         onlineFetchRunnable = r
-        uiHandler.postDelayed(r, 140L)
+        uiHandler.postDelayed(r, 240L)
     }
 
     override fun onInsertText(text: String, fromGesture: Boolean) {
         val ic = currentInputConnection ?: return
         if (text == " " && !fromGesture) {
             val now = System.currentTimeMillis()
-            val (curWord, prevWord) = currentWordPair()
+            val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
+            val (curWord, prevWord) = parseWordPair(before)
 
             // Snippet expansion
             if (curWord.isNotEmpty()) {
@@ -226,51 +278,66 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
                     ic.deleteSurroundingText(curWord.length, 0)
                     ic.commitText("${sn.expansion} ", 1)
                     lastSpaceMs = 0L
-                    refreshView()
+                    refreshView("${sn.expansion} ")
                     return
                 }
             }
 
             // Double space period
-            val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
             if (settings.doubleSpacePeriod && now - lastSpaceMs < 380L && before.endsWith(" ") && !before.endsWith(". ")) {
                 ic.deleteSurroundingText(1, 0)
                 ic.commitText(". ", 1)
                 lastSpaceMs = 0L
                 if (settings.autoCapitalize && shiftState == 0) shiftState = 1
-                refreshView()
+                refreshView(". ")
                 return
             }
 
             // Optional autocorrect (respects Personal Vocabulary protection)
             if (settings.autoCorrect && !isPasswordField && curWord.length >= 2 && !FlowEngine.isProtectedVocabWord(curWord, personalVocab)) {
-                val lang = Languages.byId(settings.activeLanguage)
-                if (!lang.dictionary.contains(curWord.lowercase())) {
-                    val best = PredictionEngine.getPredictions(lang, curWord, prevWord, userWords, 1, personalVocab).firstOrNull()
+                if (!activeLang.dictionary.contains(curWord.lowercase())) {
+                    val best = PredictionEngine.getPredictions(activeLang, curWord, prevWord, userWords, 1, personalVocab).firstOrNull()
                     if (best != null && !best.equals(curWord, ignoreCase = true)) {
                         ic.deleteSurroundingText(curWord.length, 0)
                         ic.commitText("$best ", 1)
-                        store.learnWord(best, settings.incognitoMode || isPasswordField)
+                        learnWordAsync(best)
                         lastSpaceMs = now
-                        refreshView()
+                        refreshView("$best ")
                         return
                     }
                 }
             }
 
             if (curWord.isNotEmpty() && !isPasswordField) {
-                store.learnWord(curWord, settings.incognitoMode)
-                userWords = store.loadUserWords()
+                learnWordAsync(curWord)
             }
             lastSpaceMs = now
+            ic.commitText(" ", 1)
+            if (shiftState == 1) shiftState = 0
+            refreshView("$before ")
+            return
         }
 
+        // Fast path: commit character to editor FIRST for instant typewriter response
         ic.commitText(text, 1)
+        val prevShift = shiftState
         if (shiftState == 1 && !fromGesture) shiftState = 0
-        if (settings.autoCapitalize && !isPasswordField && shouldCapitalize() && shiftState == 0) {
+        if (settings.autoCapitalize && !isPasswordField && shiftState == 0 && (text == "." || text == "!" || text == "?" || text == "\n")) {
             shiftState = 1
         }
-        refreshView()
+        if (shiftState != prevShift) keyboardView?.setShiftState(shiftState)
+        scheduleRefresh(if (fromGesture) 0L else 40L)
+    }
+
+    private fun scheduleRefresh(delayMs: Long) {
+        refreshRunnable?.let { uiHandler.removeCallbacks(it) }
+        if (delayMs <= 0L) {
+            refreshView(null)
+            return
+        }
+        val r = Runnable { refreshView(null) }
+        refreshRunnable = r
+        uiHandler.postDelayed(r, delayMs)
     }
 
     override fun onBackspace(wholeWord: Boolean) {
@@ -281,6 +348,7 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
             val lastSpace = trimmed.lastIndexOfAny(charArrayOf(' ', '\n'))
             val deleteCount = before.length - (lastSpace + 1)
             if (deleteCount > 0) ic.deleteSurroundingText(deleteCount, 0)
+            scheduleRefresh(0L)
         } else {
             val selected = ic.getSelectedText(0)
             if (!selected.isNullOrEmpty()) {
@@ -288,8 +356,8 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
             } else {
                 sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
             }
+            scheduleRefresh(45L)
         }
-        refreshView()
     }
 
     override fun onEnter() {
@@ -332,14 +400,14 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
         if (curWord.isNotEmpty()) ic.deleteSurroundingText(curWord.length, 0)
         ic.commitText("$word ", 1)
         if (!isPasswordField) {
-            store.learnWord(word, settings.incognitoMode)
-            userWords = store.loadUserWords()
+            learnWordAsync(word)
         }
-        refreshView()
+        refreshView("$word ")
     }
 
     override fun onSwitchLanguage(langId: String) {
         settings = settings.copy(activeLanguage = langId)
+        syncCaches()
         store.saveSettings(settings)
         refreshView()
     }
@@ -349,6 +417,7 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
         val idx = all.indexOfFirst { it.id == settings.themeId }.coerceAtLeast(0)
         val next = all[(idx + 1) % all.size]
         settings = settings.copy(themeId = next.id)
+        syncCaches()
         store.saveSettings(settings)
         refreshView()
     }

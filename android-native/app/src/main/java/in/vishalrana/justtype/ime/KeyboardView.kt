@@ -78,13 +78,16 @@ class KeyboardView(context: Context) : View(context) {
     }
     private val popupPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rectF = RectF()
+    private val shadowRectF = RectF()
     private val trailPath = Path()
+    private val normalTypeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
 
     private val hitRects = mutableListOf<KeyHitRect>()
     private val toolbarRects = mutableListOf<Pair<String, RectF>>()
     private val predRects = mutableListOf<Pair<String, RectF>>()
     private val drawerRects = mutableListOf<Pair<Pair<String, String>, RectF>>()
 
+    private var activePointerId = MotionEvent.INVALID_POINTER_ID
     private var pressedKey: KeyDef? = null
     private var pressedRect: RectF? = null
     private val gesturePoints = mutableListOf<GesturePoint>()
@@ -95,10 +98,12 @@ class KeyboardView(context: Context) : View(context) {
     private var bsDragged = false
     private var lastShiftTapMs = 0L
     private var longPressTriggered = false
+    private var lastMeasureKey = 0
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var longPressRunnable: Runnable? = null
     private var settingsLongPressRunnable: Runnable? = null
+    private var backspaceRepeatRunnable: Runnable? = null
 
     private fun dp(v: Float): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
@@ -128,8 +133,26 @@ class KeyboardView(context: Context) : View(context) {
         this.voiceListening = voiceListening
         this.voiceStatusText = voiceStatusText
         this.shiftState = shiftState
-        requestLayout()
+        val measureKey = computeMeasureKey()
+        if (measureKey != lastMeasureKey) {
+            lastMeasureKey = measureKey
+            requestLayout()
+        }
         invalidate()
+    }
+
+    private fun computeMeasureKey(): Int {
+        var h = settings.showToolbar.hashCode()
+        h = 31 * h + settings.showPredictions.hashCode()
+        h = 31 * h + settings.showNumberRow.hashCode()
+        h = 31 * h + settings.showCursorRow.hashCode()
+        h = 31 * h + settings.keyHeightDp.toBits()
+        h = 31 * h + settings.bottomGesturePaddingDp
+        h = 31 * h + theme.keyGapDp.toBits()
+        h = 31 * h + drawer.ordinal
+        h = 31 * h + layer.ordinal
+        h = 31 * h + layout.rows.size
+        return h
     }
 
     fun setShiftState(state: Int) {
@@ -221,7 +244,7 @@ class KeyboardView(context: Context) : View(context) {
         bgPaint.color = theme.background
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        val typeface = if (theme.useMonoFont) Typeface.MONOSPACE else Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        val typeface = if (theme.useMonoFont) Typeface.MONOSPACE else normalTypeface
         textPaint.typeface = typeface
         toolbarTextPaint.typeface = typeface
         hintPaint.typeface = typeface
@@ -395,7 +418,8 @@ class KeyboardView(context: Context) : View(context) {
             val pt = max(dp(2f), pRect.top - ph - dp(4f))
             rectF.set(pl, pt, pl + pw, pt + ph)
             shadowPaint.color = Color.argb(65, 0, 0, 0)
-            canvas.drawRoundRect(RectF(pl, pt + dp(2f), pl + pw, pt + ph + dp(2f)), dp(10f), dp(10f), shadowPaint)
+            shadowRectF.set(pl, pt + dp(2f), pl + pw, pt + ph + dp(2f))
+            canvas.drawRoundRect(shadowRectF, dp(10f), dp(10f), shadowPaint)
             popupPaint.color = theme.keyBg
             canvas.drawRoundRect(rectF, dp(10f), dp(10f), popupPaint)
             textPaint.color = theme.keyText
@@ -623,119 +647,165 @@ class KeyboardView(context: Context) : View(context) {
         return label
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        val x = event.x
-        val y = event.y
+    private fun handlePointerDownAt(x: Float, y: Float, pointerId: Int) {
+        // Multi-touch rollover: commit the previous non-gesturing key immediately so fast typing never drops letters
+        val prevKey = pressedKey
+        if (prevKey != null && !isGesturing && !spaceDragged && !bsDragged && !longPressTriggered) {
+            cancelPendingLongPress()
+            pressedKey = null
+            pressedRect = null
+            gesturePoints.clear()
+            executeKey(prevKey)
+        } else if (prevKey != null) {
+            cancelPendingLongPress()
+            pressedKey = null
+            pressedRect = null
+            isGesturing = false
+            gesturePoints.clear()
+        }
 
+        activePointerId = pointerId
+        longPressTriggered = false
+        isGesturing = false
+        spaceDragged = false
+        bsDragged = false
+        gesturePoints.clear()
+
+        // Toolbar hit
+        toolbarRects.firstOrNull { it.second.contains(x, y) }?.let { (id, _) ->
+            listener?.onFeedback(true)
+            handleToolbarAction(id)
+            activePointerId = MotionEvent.INVALID_POINTER_ID
+            return
+        }
+
+        // Predictions hit
+        predRects.firstOrNull { it.second.contains(x, y) }?.let { (word, _) ->
+            listener?.onFeedback(false)
+            listener?.onSelectPrediction(word)
+            activePointerId = MotionEvent.INVALID_POINTER_ID
+            return
+        }
+
+        // Drawer hit
+        drawerRects.firstOrNull { it.second.contains(x, y) }?.let { (pair, _) ->
+            listener?.onFeedback(false)
+            when (pair.first) {
+                "INSERT" -> listener?.onInsertText(pair.second, false)
+                "FONT" -> {
+                    listener?.onSetFontStyle(FontStyleId.valueOf(pair.second))
+                    drawer = Drawer.NONE
+                }
+                "LANG" -> {
+                    listener?.onSwitchLanguage(pair.second)
+                    drawer = Drawer.NONE
+                }
+                "VOICE_TOGGLE" -> listener?.onToggleVoice()
+                "WHISPER" -> listener?.onToggleWhisper()
+                "CLEANUP" -> listener?.onToggleSmartCleanup()
+                "REWRITE" -> listener?.onRewriteBeforeCursor(settings.flowTone)
+                "TONE" -> listener?.onSetFlowTone(FlowTone.valueOf(pair.second))
+            }
+            lastMeasureKey = computeMeasureKey()
+            requestLayout()
+            invalidate()
+            activePointerId = MotionEvent.INVALID_POINTER_ID
+            return
+        }
+
+        // Key hit
+        val hit = hitRects.firstOrNull { it.contains(x, y) }
+        if (hit != null) {
+            pressedKey = hit.key
+            pressedRect = RectF(hit.left, hit.top, hit.right, hit.bottom)
+            if (hit.key.action == KeyAction.SPACE && settings.spacebarCursorSwipe) {
+                spaceStartX = x
+            } else if (hit.key.action == KeyAction.BACKSPACE) {
+                if (settings.backspaceWordSwipe) bsStartX = x
+                val br = object : Runnable {
+                    override fun run() {
+                        if (!bsDragged && pressedKey?.action == KeyAction.BACKSPACE) {
+                            longPressTriggered = true
+                            listener?.onFeedback(true)
+                            listener?.onBackspace(false)
+                            mainHandler.postDelayed(this, 55L)
+                        }
+                    }
+                }
+                backspaceRepeatRunnable = br
+                mainHandler.postDelayed(br, 380L)
+            } else if (hit.key.action == KeyAction.CHAR && layer == Layer.ALPHA && settings.gestureTyping) {
+                gesturePoints.add(GesturePoint(x, y))
+            }
+
+            val hitKeyId = hit.key.id
+            val matchesSettingsLongPress = when (settings.longPressSettingsTarget) {
+                LongPressSettingsTarget.OFF -> false
+                LongPressSettingsTarget.ANY -> true
+                LongPressSettingsTarget.COMMA -> hit.key.value == "," || hit.key.label == ","
+                LongPressSettingsTarget.SPACEBAR -> hit.key.action == KeyAction.SPACE
+                LongPressSettingsTarget.ENTER -> hit.key.action == KeyAction.ENTER
+            }
+            if (matchesSettingsLongPress) {
+                val sr = Runnable {
+                    if (!isGesturing && !spaceDragged && !bsDragged && pressedKey?.id == hitKeyId) {
+                        longPressTriggered = true
+                        gesturePoints.clear()
+                        pressedKey = null
+                        pressedRect = null
+                        listener?.onFeedback(true)
+                        listener?.onOpenSettings()
+                        invalidate()
+                    }
+                }
+                settingsLongPressRunnable = sr
+                mainHandler.postDelayed(sr, settings.longPressSettingsDelayMs.coerceIn(350, 900).toLong())
+            }
+
+            val sec = hit.key.secondary
+            if (
+                hit.key.action == KeyAction.CHAR &&
+                sec != null &&
+                settings.showSecondaryHints &&
+                settings.longPressSettingsTarget != LongPressSettingsTarget.ANY &&
+                !(settings.longPressSettingsTarget == LongPressSettingsTarget.COMMA && (hit.key.value == "," || hit.key.label == ","))
+            ) {
+                val r = Runnable {
+                    if (!isGesturing && pressedKey?.id == hitKeyId) {
+                        longPressTriggered = true
+                        listener?.onFeedback(true)
+                        listener?.onInsertText(sec, false)
+                        pressedKey = null
+                        pressedRect = null
+                        invalidate()
+                    }
+                }
+                longPressRunnable = r
+                mainHandler.postDelayed(r, 380L)
+            }
+            invalidate()
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                longPressTriggered = false
-                isGesturing = false
-                spaceDragged = false
-                bsDragged = false
-                gesturePoints.clear()
+                handlePointerDownAt(event.getX(0), event.getY(0), event.getPointerId(0))
+                return true
+            }
 
-                // Toolbar hit
-                toolbarRects.firstOrNull { it.second.contains(x, y) }?.let { (id, _) ->
-                    listener?.onFeedback(true)
-                    handleToolbarAction(id)
-                    return true
-                }
-
-                // Predictions hit
-                predRects.firstOrNull { it.second.contains(x, y) }?.let { (word, _) ->
-                    listener?.onFeedback(false)
-                    listener?.onSelectPrediction(word)
-                    return true
-                }
-
-                // Drawer hit
-                drawerRects.firstOrNull { it.second.contains(x, y) }?.let { (pair, _) ->
-                    listener?.onFeedback(false)
-                    when (pair.first) {
-                        "INSERT" -> listener?.onInsertText(pair.second, false)
-                        "FONT" -> {
-                            listener?.onSetFontStyle(FontStyleId.valueOf(pair.second))
-                            drawer = Drawer.NONE
-                        }
-                        "LANG" -> {
-                            listener?.onSwitchLanguage(pair.second)
-                            drawer = Drawer.NONE
-                        }
-                        "VOICE_TOGGLE" -> listener?.onToggleVoice()
-                        "WHISPER" -> listener?.onToggleWhisper()
-                        "CLEANUP" -> listener?.onToggleSmartCleanup()
-                        "REWRITE" -> listener?.onRewriteBeforeCursor(settings.flowTone)
-                        "TONE" -> listener?.onSetFlowTone(FlowTone.valueOf(pair.second))
-                    }
-                    requestLayout()
-                    invalidate()
-                    return true
-                }
-
-                // Key hit
-                val hit = hitRects.firstOrNull { it.contains(x, y) }
-                if (hit != null) {
-                    pressedKey = hit.key
-                    pressedRect = RectF(hit.left, hit.top, hit.right, hit.bottom)
-                    if (hit.key.action == KeyAction.SPACE && settings.spacebarCursorSwipe) {
-                        spaceStartX = x
-                    } else if (hit.key.action == KeyAction.BACKSPACE && settings.backspaceWordSwipe) {
-                        bsStartX = x
-                    } else if (hit.key.action == KeyAction.CHAR && layer == Layer.ALPHA && settings.gestureTyping) {
-                        gesturePoints.add(GesturePoint(x, y))
-                    }
-
-                    val hitKeyId = hit.key.id
-                    val matchesSettingsLongPress = when (settings.longPressSettingsTarget) {
-                        LongPressSettingsTarget.OFF -> false
-                        LongPressSettingsTarget.ANY -> true
-                        LongPressSettingsTarget.SPACEBAR -> hit.key.action == KeyAction.SPACE
-                        LongPressSettingsTarget.ENTER -> hit.key.action == KeyAction.ENTER
-                    }
-                    if (matchesSettingsLongPress) {
-                        val sr = Runnable {
-                            if (!isGesturing && !spaceDragged && !bsDragged && pressedKey?.id == hitKeyId) {
-                                longPressTriggered = true
-                                gesturePoints.clear()
-                                pressedKey = null
-                                pressedRect = null
-                                listener?.onFeedback(true)
-                                listener?.onOpenSettings()
-                                invalidate()
-                            }
-                        }
-                        settingsLongPressRunnable = sr
-                        mainHandler.postDelayed(sr, settings.longPressSettingsDelayMs.coerceIn(350, 900).toLong())
-                    }
-
-                    val sec = hit.key.secondary
-                    if (
-                        hit.key.action == KeyAction.CHAR &&
-                        sec != null &&
-                        settings.showSecondaryHints &&
-                        settings.longPressSettingsTarget != LongPressSettingsTarget.ANY
-                    ) {
-                        val r = Runnable {
-                            if (!isGesturing && pressedKey?.id == hitKeyId) {
-                                longPressTriggered = true
-                                listener?.onFeedback(true)
-                                listener?.onInsertText(sec, false)
-                                pressedKey = null
-                                pressedRect = null
-                                invalidate()
-                            }
-                        }
-                        longPressRunnable = r
-                        mainHandler.postDelayed(r, 380L)
-                    }
-                    invalidate()
-                }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                val idx = event.actionIndex
+                handlePointerDownAt(event.getX(idx), event.getY(idx), event.getPointerId(idx))
                 return true
             }
 
             MotionEvent.ACTION_MOVE -> {
                 val k = pressedKey ?: return true
+                val idx = event.findPointerIndex(activePointerId)
+                if (idx < 0) return true
+                val x = event.getX(idx)
+                val y = event.getY(idx)
                 if (k.action == KeyAction.SPACE && settings.spacebarCursorSwipe) {
                     val dx = x - spaceStartX
                     if (abs(dx) >= dp(14f)) {
@@ -777,37 +847,50 @@ class KeyboardView(context: Context) : View(context) {
                 return true
             }
 
+            MotionEvent.ACTION_POINTER_UP -> {
+                val upId = event.getPointerId(event.actionIndex)
+                if (upId == activePointerId) {
+                    finishActivePointer()
+                }
+                return true
+            }
+
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                cancelPendingLongPress()
-                val k = pressedKey
-                pressedKey = null
-                pressedRect = null
-
-                if (isGesturing) {
-                    isGesturing = false
-                    val charRects = hitRects.filter { it.key.action == KeyAction.CHAR }
-                    val matches = PredictionEngine.decodeGesturePath(gesturePoints, charRects, langPack, userWords, personalVocab)
-                    gesturePoints.clear()
-                    if (matches.isNotEmpty()) {
-                        listener?.onFeedback(false)
-                        var word = matches.first()
-                        if (shiftState != 0) word = word.replaceFirstChar { it.uppercase() }
-                        if (settings.activeFontStyle != FontStyleId.NORMAL) word = FancyFonts.stylize(word, settings.activeFontStyle)
-                        listener?.onInsertText("$word ", true)
-                    }
-                    invalidate()
-                    return true
-                }
-
-                gesturePoints.clear()
-                if (k != null && !longPressTriggered && !spaceDragged && !bsDragged) {
-                    executeKey(k)
-                }
-                invalidate()
+                finishActivePointer()
                 return true
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    private fun finishActivePointer() {
+        cancelPendingLongPress()
+        activePointerId = MotionEvent.INVALID_POINTER_ID
+        val k = pressedKey
+        pressedKey = null
+        pressedRect = null
+
+        if (isGesturing) {
+            isGesturing = false
+            val charRects = hitRects.filter { it.key.action == KeyAction.CHAR }
+            val matches = PredictionEngine.decodeGesturePath(gesturePoints, charRects, langPack, userWords, personalVocab)
+            gesturePoints.clear()
+            if (matches.isNotEmpty()) {
+                listener?.onFeedback(false)
+                var word = matches.first()
+                if (shiftState != 0) word = word.replaceFirstChar { it.uppercase() }
+                if (settings.activeFontStyle != FontStyleId.NORMAL) word = FancyFonts.stylize(word, settings.activeFontStyle)
+                listener?.onInsertText("$word ", true)
+            }
+            invalidate()
+            return
+        }
+
+        gesturePoints.clear()
+        if (k != null && !longPressTriggered && !spaceDragged && !bsDragged) {
+            executeKey(k)
+        }
+        invalidate()
     }
 
     override fun onDetachedFromWindow() {
@@ -820,6 +903,8 @@ class KeyboardView(context: Context) : View(context) {
         longPressRunnable = null
         settingsLongPressRunnable?.let { mainHandler.removeCallbacks(it) }
         settingsLongPressRunnable = null
+        backspaceRepeatRunnable?.let { mainHandler.removeCallbacks(it) }
+        backspaceRepeatRunnable = null
     }
 
     private fun handleToolbarAction(id: String) {

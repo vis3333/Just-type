@@ -244,15 +244,19 @@ class JustTypeStore(context: Context) {
         }
     }
 
+    fun saveUserWords(words: Map<String, Int>) {
+        val o = JSONObject()
+        words.entries.sortedByDescending { it.value }.take(400).forEach { o.put(it.key, it.value) }
+        prefs.edit().putString("user_words", o.toString()).apply()
+    }
+
     fun learnWord(word: String, incognito: Boolean) {
         if (incognito) return
         val clean = word.trim()
         if (clean.length < 2 || clean.any { it.isDigit() }) return
         val map = loadUserWords().toMutableMap()
         map[clean] = (map[clean] ?: 0) + 1
-        val o = JSONObject()
-        map.entries.sortedByDescending { it.value }.take(400).forEach { o.put(it.key, it.value) }
-        prefs.edit().putString("user_words", o.toString()).apply()
+        saveUserWords(map)
     }
 
     fun clearUserWords() {

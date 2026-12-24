@@ -1330,6 +1330,7 @@ private fun SettingsTab(
                     ToggleRow("Double-space period", settings.doubleSpacePeriod) { onUpdate(settings.copy(doubleSpacePeriod = it)) }
                     ToggleRow("Smart autocorrect", settings.autoCorrect) { onUpdate(settings.copy(autoCorrect = it)) }
                     ToggleRow("Key popup preview", settings.keyPopupPreview) { onUpdate(settings.copy(keyPopupPreview = it)) }
+                    ToggleRow("Show top toolbar above keyboard", settings.showToolbar) { onUpdate(settings.copy(showToolbar = it)) }
                     ToggleRow("Show Theme icon on toolbar", settings.showToolbarThemeIcon) { onUpdate(settings.copy(showToolbarThemeIcon = it)) }
                     ToggleRow("Show Emoji icon on toolbar", settings.showToolbarEmojiIcon) { onUpdate(settings.copy(showToolbarEmojiIcon = it)) }
                     ToggleRow("Incognito (no learning)", settings.incognitoMode) { onUpdate(settings.copy(incognitoMode = it)) }
