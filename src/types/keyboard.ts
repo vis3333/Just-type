@@ -133,6 +133,8 @@ export type FontStyleId =
   | 'smallCaps'
   | 'sansBold';
 
+export type LongPressSettingsTarget = 'off' | 'any' | 'spacebar' | 'enter';
+
 export interface KeyboardSettings {
   themeId: string;
   layoutId: string;
@@ -141,6 +143,8 @@ export interface KeyboardSettings {
   showNumberRow: boolean;
   showSecondaryHints: boolean;
   showToolbar: boolean;
+  showToolbarThemeIcon: boolean;
+  showToolbarEmojiIcon: boolean;
   showPredictions: boolean;
   showCursorRow: boolean;
   gestureTyping: boolean;
@@ -157,6 +161,9 @@ export interface KeyboardSettings {
   keyPopupPreview: boolean;
   keyHeight: number; // px, 42 to 64
   horizontalPadding: number; // px, 2 to 20
+  bottomGesturePadding: number; // px, 0 to 40
+  longPressSettingsTarget: LongPressSettingsTarget;
+  longPressSettingsDelayMs: number; // ms, 350 to 900
   labelScale: number; // 0.85 to 1.25
   keyboardMode: KeyboardMode;
   activeFontStyle: FontStyleId;

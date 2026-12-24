@@ -41,6 +41,8 @@ const DEFAULT_SETTINGS: KeyboardSettings = {
   showNumberRow: true,
   showSecondaryHints: true,
   showToolbar: true,
+  showToolbarThemeIcon: true,
+  showToolbarEmojiIcon: true,
   showPredictions: true,
   showCursorRow: false,
   gestureTyping: true,
@@ -57,6 +59,9 @@ const DEFAULT_SETTINGS: KeyboardSettings = {
   keyPopupPreview: true,
   keyHeight: 50,
   horizontalPadding: 6,
+  bottomGesturePadding: 6,
+  longPressSettingsTarget: 'off',
+  longPressSettingsDelayMs: 550,
   labelScale: 1,
   keyboardMode: 'standard',
   activeFontStyle: 'normal',
@@ -105,7 +110,11 @@ const INITIAL_TEXT =
 
 export default function App() {
   const [tab, setTab] = useState<AppTab>('keyboard');
-  const [settings, setSettings] = usePersistentState<KeyboardSettings>('jt-settings-v1', DEFAULT_SETTINGS);
+  const [rawSettings, setSettings] = usePersistentState<KeyboardSettings>('jt-settings-v1', DEFAULT_SETTINGS);
+  const settings = useMemo<KeyboardSettings>(
+    () => ({ ...DEFAULT_SETTINGS, ...rawSettings }),
+    [rawSettings]
+  );
   const [customThemes, setCustomThemes] = usePersistentState<KeyboardTheme[]>('jt-custom-themes-v1', []);
   const [customLayouts, setCustomLayouts] = usePersistentState<CustomLayout[]>('jt-custom-layouts-v1', []);
   const [clipboard, setClipboard] = usePersistentState<ClipboardItem[]>('jt-clipboard-v1', DEFAULT_CLIPS);
@@ -719,6 +728,7 @@ export default function App() {
                 onInsertSnippet={(sn) => insertText(sn.expansion, 'command')}
                 onUpdateSetting={updateSetting}
                 onSwitchThemeQuick={cycleThemeQuick}
+                onOpenSettings={() => setTab('settings')}
                 onLogEvent={logEvent}
               />
             </section>

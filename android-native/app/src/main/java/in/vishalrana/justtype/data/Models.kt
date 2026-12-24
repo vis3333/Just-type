@@ -17,6 +17,13 @@ enum class KeyboardMode(val label: String) {
     SPLIT("Split Ergo"),
 }
 
+enum class LongPressSettingsTarget(val label: String) {
+    OFF("Off"),
+    ANY("Any key"),
+    SPACEBAR("Spacebar"),
+    ENTER("Enter"),
+}
+
 enum class KeyAction {
     CHAR,
     SHIFT,
@@ -134,6 +141,8 @@ data class KeyboardSettings(
     val showNumberRow: Boolean = true,
     val showSecondaryHints: Boolean = true,
     val showToolbar: Boolean = true,
+    val showToolbarThemeIcon: Boolean = true,
+    val showToolbarEmojiIcon: Boolean = true,
     val showPredictions: Boolean = true,
     val showCursorRow: Boolean = false,
     val gestureTyping: Boolean = true,
@@ -149,6 +158,9 @@ data class KeyboardSettings(
     val hapticMs: Int = 14,
     val keyPopupPreview: Boolean = true,
     val keyHeightDp: Float = 50f,
+    val bottomGesturePaddingDp: Int = 6,
+    val longPressSettingsTarget: LongPressSettingsTarget = LongPressSettingsTarget.OFF,
+    val longPressSettingsDelayMs: Int = 550,
     val keyboardMode: KeyboardMode = KeyboardMode.STANDARD,
     val activeFontStyle: FontStyleId = FontStyleId.NORMAL,
     val incognitoMode: Boolean = false,

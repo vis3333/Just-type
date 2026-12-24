@@ -34,8 +34,11 @@ import `in`.vishalrana.justtype.engine.FeedbackEngine
 import `in`.vishalrana.justtype.storage.JustTypeStore
 
 class MainActivity : ComponentActivity() {
+    private val pendingTab = mutableStateOf<StudioTab?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleIntentTab(intent)
         val store = JustTypeStore(this)
         val feedback = FeedbackEngine(this)
         setContent {
@@ -46,8 +49,25 @@ class MainActivity : ComponentActivity() {
                     surface = Color(0xFFFFFFFF),
                 )
             ) {
-                JustTypeStudioApp(store = store, feedback = feedback)
+                JustTypeStudioApp(
+                    store = store,
+                    feedback = feedback,
+                    pendingTab = pendingTab.value,
+                    onConsumePendingTab = { pendingTab.value = null },
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntentTab(intent)
+    }
+
+    private fun handleIntentTab(intent: Intent?) {
+        if (intent?.getStringExtra("open_tab") == "settings") {
+            pendingTab.value = StudioTab.SETTINGS
         }
     }
 }
@@ -62,14 +82,26 @@ private enum class StudioTab(val label: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun JustTypeStudioApp(store: JustTypeStore, feedback: FeedbackEngine) {
+private fun JustTypeStudioApp(
+    store: JustTypeStore,
+    feedback: FeedbackEngine,
+    pendingTab: StudioTab?,
+    onConsumePendingTab: () -> Unit,
+) {
     val context = LocalContext.current
-    var tab by remember { mutableStateOf(StudioTab.SETUP) }
+    var tab by remember { mutableStateOf(pendingTab ?: StudioTab.SETUP) }
     var settings by remember { mutableStateOf(store.loadSettings()) }
     var customThemes by remember { mutableStateOf(store.loadCustomThemes()) }
     var snippets by remember { mutableStateOf(store.loadSnippets()) }
     var clips by remember { mutableStateOf(store.loadClips()) }
     var testText by remember { mutableStateOf("") }
+
+    LaunchedEffect(pendingTab) {
+        if (pendingTab != null) {
+            tab = pendingTab
+            onConsumePendingTab()
+        }
+    }
 
     fun updateSettings(next: KeyboardSettings) {
         settings = next
@@ -645,7 +677,46 @@ private fun SettingsTab(
                     ToggleRow("Double-space period", settings.doubleSpacePeriod) { onUpdate(settings.copy(doubleSpacePeriod = it)) }
                     ToggleRow("Smart autocorrect", settings.autoCorrect) { onUpdate(settings.copy(autoCorrect = it)) }
                     ToggleRow("Key popup preview", settings.keyPopupPreview) { onUpdate(settings.copy(keyPopupPreview = it)) }
+                    ToggleRow("Show Theme icon on toolbar", settings.showToolbarThemeIcon) { onUpdate(settings.copy(showToolbarThemeIcon = it)) }
+                    ToggleRow("Show Emoji icon on toolbar", settings.showToolbarEmojiIcon) { onUpdate(settings.copy(showToolbarEmojiIcon = it)) }
                     ToggleRow("Incognito (no learning)", settings.incognitoMode) { onUpdate(settings.copy(incognitoMode = it)) }
+                }
+            }
+        }
+
+        item {
+            Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Long-press key to open Settings", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Open Settings even when toolbar icons are hidden. Any key overrides letter hints.",
+                        fontSize = 12.sp,
+                        color = Color(0xFF64748B),
+                    )
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LongPressSettingsTarget.entries.forEach { target ->
+                            FilterChip(
+                                selected = settings.longPressSettingsTarget == target,
+                                onClick = { onUpdate(settings.copy(longPressSettingsTarget = target)) },
+                                label = { Text(target.label, maxLines = 1) },
+                            )
+                        }
+                    }
+                    Text("Long-press delay: ${settings.longPressSettingsDelayMs} ms", fontSize = 12.sp, color = Color(0xFF475569))
+                    Slider(
+                        value = settings.longPressSettingsDelayMs.toFloat(),
+                        onValueChange = { onUpdate(settings.copy(longPressSettingsDelayMs = it.toInt().coerceIn(350, 900))) },
+                        valueRange = 350f..900f,
+                    )
+                    Text("Bottom gesture-bar padding: ${settings.bottomGesturePaddingDp} dp", fontSize = 12.sp, color = Color(0xFF475569))
+                    Slider(
+                        value = settings.bottomGesturePaddingDp.toFloat(),
+                        onValueChange = { onUpdate(settings.copy(bottomGesturePaddingDp = it.toInt().coerceIn(0, 40))) },
+                        valueRange = 0f..40f,
+                    )
                 }
             }
         }

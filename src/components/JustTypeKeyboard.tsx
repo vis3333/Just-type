@@ -57,6 +57,7 @@ interface JustTypeKeyboardProps {
   onInsertSnippet: (snippet: SnippetItem) => void;
   onUpdateSetting: <K extends keyof KeyboardSettings>(key: K, value: KeyboardSettings[K]) => void;
   onSwitchThemeQuick: () => void;
+  onOpenSettings?: () => void;
   onLogEvent?: (kind: DebugEvent['kind'], detail: string, latencyMs: number) => void;
   previewOnly?: boolean;
 }
@@ -81,6 +82,7 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
   onInsertSnippet,
   onUpdateSetting,
   onSwitchThemeQuick,
+  onOpenSettings,
   onLogEvent,
   previewOnly = false,
 }) => {
@@ -94,6 +96,7 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
   const langPack = useMemo(() => getLanguagePack(settings.activeLanguage), [settings.activeLanguage]);
   const lastShiftTapRef = useRef<number>(0);
   const longPressTimerRef = useRef<number | null>(null);
+  const settingsLongPressTimerRef = useRef<number | null>(null);
   const longPressTriggeredRef = useRef<boolean>(false);
   const pressedKeyRef = useRef<KeyDef | null>(null);
 
@@ -184,6 +187,62 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
       triggerHaptic(settings.hapticsEnabled, settings.hapticMs);
     },
     [previewOnly, settings.soundProfile, settings.soundVolume, settings.hapticsEnabled, settings.hapticMs]
+  );
+
+  const cancelLongPressTimers = useCallback(() => {
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    if (settingsLongPressTimerRef.current) {
+      window.clearTimeout(settingsLongPressTimerRef.current);
+      settingsLongPressTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => cancelLongPressTimers();
+  }, [cancelLongPressTimers]);
+
+  const shouldOpenSettingsOnLongPress = useCallback(
+    (key: KeyDef) => {
+      const target = settings.longPressSettingsTarget ?? 'off';
+      if (target === 'off' || previewOnly || !onOpenSettings) return false;
+      if (target === 'any') return true;
+      if (target === 'spacebar') return key.action === 'space';
+      if (target === 'enter') return key.action === 'enter';
+      return false;
+    },
+    [settings.longPressSettingsTarget, previewOnly, onOpenSettings]
+  );
+
+  const scheduleSettingsLongPress = useCallback(
+    (key: KeyDef) => {
+      if (!shouldOpenSettingsOnLongPress(key)) return;
+      const delay = Math.max(350, Math.min(900, settings.longPressSettingsDelayMs ?? 550));
+      settingsLongPressTimerRef.current = window.setTimeout(() => {
+        settingsLongPressTimerRef.current = null;
+        if (longPressTimerRef.current) {
+          window.clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = null;
+        }
+        longPressTriggeredRef.current = true;
+        gestureActiveRef.current = false;
+        gesturePointsRef.current = [];
+        spaceDragStartRef.current = null;
+        spaceDraggedRef.current = false;
+        bsDragStartRef.current = null;
+        bsDraggedRef.current = false;
+        pressedKeyRef.current = null;
+        setPressedKeyId(null);
+        setPopupKey(null);
+        clearTrail();
+        feedback(true);
+        onLogEvent?.('command', `Long-press "${key.label}" → Settings`, delay);
+        onOpenSettings?.();
+      }, delay);
+    },
+    [shouldOpenSettingsOnLongPress, settings.longPressSettingsDelayMs, clearTrail, feedback, onLogEvent, onOpenSettings]
   );
 
   // Build active rows combining custom layout + selected language script + symbol layers
@@ -380,6 +439,7 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
   const handleKeyPointerDown = (e: React.PointerEvent<HTMLButtonElement>, key: KeyDef) => {
     if (previewOnly) return;
     e.stopPropagation();
+    cancelLongPressTimers();
     const areaRect = keysAreaRef.current?.getBoundingClientRect();
     const btnRect = e.currentTarget.getBoundingClientRect();
 
@@ -396,6 +456,8 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
         y: btnRect.top - areaRect.top,
       });
     }
+
+    scheduleSettingsLongPress(key);
 
     if (key.action === 'space' && settings.spacebarCursorSwipe) {
       spaceDragStartRef.current = e.clientX;
@@ -420,7 +482,12 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
       keysAreaRef.current?.setPointerCapture?.(e.pointerId);
     }
 
-    if (key.action === 'char' && key.secondary && settings.showSecondaryHints) {
+    if (
+      key.action === 'char' &&
+      key.secondary &&
+      settings.showSecondaryHints &&
+      settings.longPressSettingsTarget !== 'any'
+    ) {
       longPressTimerRef.current = window.setTimeout(() => {
         if (!gestureActiveRef.current || gesturePointsRef.current.length <= 2) {
           longPressTriggeredRef.current = true;
@@ -438,6 +505,7 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
     if (key.action === 'space' && spaceDragStartRef.current !== null) {
       const dx = e.clientX - spaceDragStartRef.current;
       if (Math.abs(dx) >= 16) {
+        cancelLongPressTimers();
         spaceDraggedRef.current = true;
         onMoveCursor(dx > 0 ? 'right' : 'left');
         onLogEvent?.('swipe', `Spacebar cursor ${dx > 0 ? 'right' : 'left'}`, 0.3);
@@ -449,6 +517,7 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
     if (key.action === 'backspace' && bsDragStartRef.current !== null) {
       const dx = e.clientX - bsDragStartRef.current;
       if (dx <= -32) {
+        cancelLongPressTimers();
         bsDraggedRef.current = true;
         onBackspace(true);
         feedback(true);
@@ -458,18 +527,26 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
     }
   };
 
+  const handleKeyPointerCancel = () => {
+    cancelLongPressTimers();
+    spaceDragStartRef.current = null;
+    spaceDraggedRef.current = false;
+    bsDragStartRef.current = null;
+    bsDraggedRef.current = false;
+    pressedKeyRef.current = null;
+    setPressedKeyId(null);
+    setPopupKey(null);
+  };
+
   const handleKeyPointerUp = (e: React.PointerEvent<HTMLButtonElement>, key: KeyDef) => {
-    if (longPressTimerRef.current) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
+    cancelLongPressTimers();
 
     if (key.action === 'space' && spaceDragStartRef.current !== null) {
       const wasDragged = spaceDraggedRef.current;
       spaceDragStartRef.current = null;
       spaceDraggedRef.current = false;
       setPressedKeyId(null);
-      if (!wasDragged) executeKey(key);
+      if (!wasDragged && !longPressTriggeredRef.current) executeKey(key);
       return;
     }
 
@@ -478,7 +555,7 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
       bsDragStartRef.current = null;
       bsDraggedRef.current = false;
       setPressedKeyId(null);
-      if (!wasDragged) executeKey(key);
+      if (!wasDragged && !longPressTriggeredRef.current) executeKey(key);
       return;
     }
 
@@ -502,10 +579,7 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
     if (!prev || Math.hypot(x - prev.x, y - prev.y) >= 4) {
       pts.push({ x, y, t: performance.now() });
       if (pts.length > 3) {
-        if (longPressTimerRef.current) {
-          window.clearTimeout(longPressTimerRef.current);
-          longPressTimerRef.current = null;
-        }
+        cancelLongPressTimers();
         setPopupKey(null);
         drawTrail(pts);
       }
@@ -515,10 +589,7 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
   const finishGesture = useCallback(() => {
     if (!gestureActiveRef.current) return;
     gestureActiveRef.current = false;
-    if (longPressTimerRef.current) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
+    cancelLongPressTimers();
 
     const pts = gesturePointsRef.current;
     gesturePointsRef.current = [];
@@ -594,6 +665,7 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
       onLogEvent?.('gesture', 'Glide path unmatched', latency);
     }
   }, [
+    cancelLongPressTimers,
     clearTrail,
     pressedKeyId,
     activeRows,
@@ -685,7 +757,7 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
       style={{
         background: theme.background,
         color: theme.keyText,
-        paddingBottom: '6px',
+        paddingBottom: `${Math.max(0, Math.min(40, settings.bottomGesturePadding ?? 6))}px`,
       }}
     >
       {/* Top Toolbar */}
@@ -699,7 +771,9 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
         >
           <div className="flex items-center gap-0.5 shrink-0">
             {[
-              { id: 'emoji' as const, icon: Smile, title: 'Emoji & symbols' },
+              ...(settings.showToolbarEmojiIcon !== false
+                ? [{ id: 'emoji' as const, icon: Smile, title: 'Emoji & symbols' }]
+                : []),
               { id: 'clipboard' as const, icon: Clipboard, title: 'Clipboard manager' },
               { id: 'fonts' as const, icon: Type, title: 'Fancy fonts' },
               { id: 'snippets' as const, icon: Zap, title: 'Quick snippets' },
@@ -731,19 +805,21 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
-            <button
-              type="button"
-              title="Cycle theme"
-              aria-label="Cycle theme"
-              onClick={() => {
-                feedback(true);
-                onSwitchThemeQuick();
-              }}
-              className="min-w-[36px] min-h-[34px] rounded-lg flex items-center justify-center"
-              style={{ color: theme.specialKeyText }}
-            >
-              <Palette className="w-[16px] h-[16px]" strokeWidth={1.8} />
-            </button>
+            {settings.showToolbarThemeIcon !== false && (
+              <button
+                type="button"
+                title="Cycle theme"
+                aria-label="Cycle theme"
+                onClick={() => {
+                  feedback(true);
+                  onSwitchThemeQuick();
+                }}
+                className="min-w-[36px] min-h-[34px] rounded-lg flex items-center justify-center"
+                style={{ color: theme.specialKeyText }}
+              >
+                <Palette className="w-[16px] h-[16px]" strokeWidth={1.8} />
+              </button>
+            )}
             <button
               type="button"
               title={`Mode: ${settings.keyboardMode}`}
@@ -1086,7 +1162,22 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
                   <button
                     key={nk.id}
                     type="button"
-                    onClick={() => executeKey(nk)}
+                    onPointerDown={() => {
+                      longPressTriggeredRef.current = false;
+                      cancelLongPressTimers();
+                      scheduleSettingsLongPress(nk);
+                    }}
+                    onPointerUp={() => cancelLongPressTimers()}
+                    onPointerCancel={() => cancelLongPressTimers()}
+                    onPointerLeave={() => cancelLongPressTimers()}
+                    onContextMenu={(e) => e.preventDefault()}
+                    onClick={() => {
+                      if (longPressTriggeredRef.current) {
+                        longPressTriggeredRef.current = false;
+                        return;
+                      }
+                      executeKey(nk);
+                    }}
                     className="jt-key flex-1 flex items-center justify-center font-medium tabular-nums"
                     style={{
                       height: `${Math.max(34, Math.round(settings.keyHeight * 0.78))}px`,
@@ -1118,23 +1209,41 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
                   { id: 'cr-right', label: '→', action: 'right' },
                   { id: 'cr-end', label: 'End', action: 'end' },
                 ] as { id: string; label: string; action: KeyDef['action'] }[]
-              ).map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => executeKey({ id: c.id, label: c.label, action: c.action, kind: 'special' })}
-                  className="jt-key flex-1 flex items-center justify-center text-[12px] font-medium"
-                  style={{
-                    height: '32px',
-                    background: theme.specialKeyBg,
-                    color: theme.specialKeyText,
-                    borderRadius: `${theme.keyRadius}px`,
-                    border: `${theme.borderWidth}px solid ${theme.borderColor}`,
-                  }}
-                >
-                  {c.label}
-                </button>
-              ))}
+              ).map((c) => {
+                const ck: KeyDef = { id: c.id, label: c.label, action: c.action, kind: 'special' };
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onPointerDown={() => {
+                      longPressTriggeredRef.current = false;
+                      cancelLongPressTimers();
+                      scheduleSettingsLongPress(ck);
+                    }}
+                    onPointerUp={() => cancelLongPressTimers()}
+                    onPointerCancel={() => cancelLongPressTimers()}
+                    onPointerLeave={() => cancelLongPressTimers()}
+                    onContextMenu={(e) => e.preventDefault()}
+                    onClick={() => {
+                      if (longPressTriggeredRef.current) {
+                        longPressTriggeredRef.current = false;
+                        return;
+                      }
+                      executeKey(ck);
+                    }}
+                    className="jt-key flex-1 flex items-center justify-center text-[12px] font-medium"
+                    style={{
+                      height: '32px',
+                      background: theme.specialKeyBg,
+                      color: theme.specialKeyText,
+                      borderRadius: `${theme.keyRadius}px`,
+                      border: `${theme.borderWidth}px solid ${theme.borderColor}`,
+                    }}
+                  >
+                    {c.label}
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -1182,6 +1291,7 @@ export const JustTypeKeyboard: React.FC<JustTypeKeyboardProps> = ({
                         onPointerDown={(e) => handleKeyPointerDown(e, key)}
                         onPointerMove={(e) => handleKeyPointerMove(e, key)}
                         onPointerUp={(e) => handleKeyPointerUp(e, key)}
+                        onPointerCancel={handleKeyPointerCancel}
                         onContextMenu={(e) => e.preventDefault()}
                         className="jt-key relative flex items-center justify-center font-medium min-w-0 overflow-hidden"
                         style={{

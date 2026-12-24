@@ -2,11 +2,13 @@ package `in`.vishalrana.justtype.ime
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import `in`.vishalrana.justtype.MainActivity
 import `in`.vishalrana.justtype.data.*
 import `in`.vishalrana.justtype.engine.FeedbackEngine
 import `in`.vishalrana.justtype.engine.PredictionEngine
@@ -271,6 +273,14 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
         settings = settings.copy(activeFontStyle = style)
         store.saveSettings(settings)
         refreshView()
+    }
+
+    override fun onOpenSettings() {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra("open_tab", "settings")
+        }
+        startActivity(intent)
     }
 
     override fun onFeedback(isSpecial: Boolean) {

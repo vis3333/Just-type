@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Download, RotateCcw, Shield, Smartphone, Upload, Volume2 } from 'lucide-react';
-import { DebugEvent, KeyboardSettings, SoundProfile } from '../types/keyboard';
+import { DebugEvent, KeyboardSettings, LongPressSettingsTarget, SoundProfile } from '../types/keyboard';
 import { playKeySound, triggerHaptic } from '../utils/audioHaptics';
 
 interface SettingsPanelProps {
@@ -23,6 +23,13 @@ const SOUND_PROFILES: { id: SoundProfile; label: string }[] = [
   { id: 'soft', label: 'Soft Tap' },
   { id: 'water', label: 'Water Drop' },
   { id: 'typewriter', label: 'Typewriter' },
+];
+
+const LONG_PRESS_TARGETS: { id: LongPressSettingsTarget; label: string }[] = [
+  { id: 'off', label: 'Off' },
+  { id: 'any', label: 'Any key' },
+  { id: 'spacebar', label: 'Spacebar' },
+  { id: 'enter', label: 'Enter' },
 ];
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
@@ -107,6 +114,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 ['autoCorrect', 'Smart autocorrect', 'Replace typos cleanly on spacebar'],
                 ['showPredictions', 'Prediction suggestion bar', 'Offline completions and bigrams'],
                 ['showToolbar', 'Quick tool strip', 'Emoji, clipboard, fonts, snippets above keys'],
+                ['showToolbarThemeIcon', 'Show Theme icon on toolbar', 'Display quick theme switcher in the top toolbar'],
+                ['showToolbarEmojiIcon', 'Show Emoji icon on toolbar', 'Display emoji drawer icon in the top toolbar'],
                 ['keyPopupPreview', 'Key press popup bubble', 'Gboard-style enlarged character preview'],
                 ['showDiagnostics', 'Input diagnostics inspector', 'Show real-time key & gesture latency log'],
               ] as [keyof KeyboardSettings, string, string][]
@@ -126,7 +135,66 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             ))}
           </div>
 
-          <label className="block text-xs pt-2">
+          <div className="pt-2 space-y-2 border-t border-slate-100 dark:border-slate-800">
+            <div>
+              <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                Long-press key to open Settings
+              </div>
+              <div className="text-xs text-slate-500">
+                Access Settings even when toolbar icons are hidden. When set to Any key, it takes priority over letter hints.
+              </div>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {LONG_PRESS_TARGETS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onUpdateSetting('longPressSettingsTarget', opt.id)}
+                  className={`px-2 py-2 text-xs font-medium rounded-lg border transition-colors ${
+                    (settings.longPressSettingsTarget ?? 'off') === opt.id
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="block text-xs pt-1">
+            <div className="flex justify-between mb-1 text-slate-700 dark:text-slate-300">
+              <span>Long-press Settings delay</span>
+              <span className="font-mono tabular-nums">{settings.longPressSettingsDelayMs ?? 550}ms</span>
+            </div>
+            <input
+              type="range"
+              min={350}
+              max={900}
+              step={25}
+              value={settings.longPressSettingsDelayMs ?? 550}
+              onChange={(e) => onUpdateSetting('longPressSettingsDelayMs', Number(e.target.value))}
+              className="w-full accent-blue-600"
+            />
+          </label>
+
+          <label className="block text-xs pt-1">
+            <div className="flex justify-between mb-1 text-slate-700 dark:text-slate-300">
+              <span>Bottom gesture-bar padding</span>
+              <span className="font-mono tabular-nums">{settings.bottomGesturePadding ?? 6}px</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={40}
+              step={1}
+              value={settings.bottomGesturePadding ?? 6}
+              onChange={(e) => onUpdateSetting('bottomGesturePadding', Number(e.target.value))}
+              className="w-full accent-blue-600"
+            />
+          </label>
+
+          <label className="block text-xs pt-1">
             <div className="flex justify-between mb-1 text-slate-700 dark:text-slate-300">
               <span>Gesture trail thickness</span>
               <span className="font-mono tabular-nums">{settings.gestureTrailWidth}px</span>

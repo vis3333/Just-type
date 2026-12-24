@@ -34,6 +34,7 @@ class KeyboardView(context: Context) : View(context) {
         fun onToggleOneHand()
         fun onToggleIncognito()
         fun onSetFontStyle(style: FontStyleId)
+        fun onOpenSettings()
         fun onFeedback(isSpecial: Boolean)
     }
 
@@ -89,6 +90,7 @@ class KeyboardView(context: Context) : View(context) {
 
     private val handler = Handler(Looper.getMainLooper())
     private var longPressRunnable: Runnable? = null
+    private var settingsLongPressRunnable: Runnable? = null
 
     private fun dp(v: Float): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
@@ -183,7 +185,8 @@ class KeyboardView(context: Context) : View(context) {
         val numH = if (settings.showNumberRow && layer == Layer.ALPHA) dp(settings.keyHeightDp * 0.78f) + gap else 0f
         val curH = if (settings.showCursorRow) dp(34f) + gap else 0f
         val rowsH = rows.size * keyH + max(0, rows.size - 1) * gap
-        val totalH = (toolbarH + predH + drawerH + numH + curH + rowsH + dp(18f)).toInt()
+        val bottomPad = dp(12f + settings.bottomGesturePaddingDp.coerceIn(0, 40).toFloat())
+        val totalH = (toolbarH + predH + drawerH + numH + curH + rowsH + bottomPad).toInt()
         setMeasuredDimension(w, totalH)
     }
 
@@ -217,37 +220,39 @@ class KeyboardView(context: Context) : View(context) {
             bgPaint.color = theme.toolbarBg
             canvas.drawRect(0f, y, w, y + tbH, bgPaint)
 
-            val tools = listOf(
-                "EMOJI" to "☺",
-                "CLIP" to "📋",
-                "FONT" to "Aa",
-                "SNIP" to "⚡",
-                "LANG" to langPack.shortCode,
-                "THEME" to "🎨",
-                "HAND" to if (settings.keyboardMode == KeyboardMode.STANDARD) "✋" else "↔",
-                "PRIV" to if (settings.incognitoMode) "🔒" else "👁",
-            )
-            val tw = w / tools.size
-            toolbarTextPaint.textSize = dp(14f)
-            tools.forEachIndexed { idx, (id, label) ->
-                val r = RectF(idx * tw, y, (idx + 1) * tw, y + tbH)
-                toolbarRects.add(id to r)
-                val active = (id == "EMOJI" && drawer == Drawer.EMOJI) ||
-                    (id == "CLIP" && drawer == Drawer.CLIPBOARD) ||
-                    (id == "FONT" && drawer == Drawer.FONTS) ||
-                    (id == "SNIP" && drawer == Drawer.SNIPPETS) ||
-                    (id == "LANG" && drawer == Drawer.LANGUAGES) ||
-                    (id == "PRIV" && settings.incognitoMode)
-                if (active) {
-                    keyPaint.color = theme.accentBg
-                    rectF.set(r.left + dp(4f), r.top + dp(5f), r.right - dp(4f), r.bottom - dp(5f))
-                    canvas.drawRoundRect(rectF, dp(8f), dp(8f), keyPaint)
-                    toolbarTextPaint.color = theme.accentText
-                } else {
-                    toolbarTextPaint.color = theme.specialKeyText
+            val tools = buildList {
+                if (settings.showToolbarEmojiIcon) add("EMOJI" to "☺")
+                add("CLIP" to "📋")
+                add("FONT" to "Aa")
+                add("SNIP" to "⚡")
+                add("LANG" to langPack.shortCode)
+                if (settings.showToolbarThemeIcon) add("THEME" to "🎨")
+                add("HAND" to if (settings.keyboardMode == KeyboardMode.STANDARD) "✋" else "↔")
+                add("PRIV" to if (settings.incognitoMode) "🔒" else "👁")
+            }
+            if (tools.isNotEmpty()) {
+                val tw = w / tools.size
+                toolbarTextPaint.textSize = dp(14f)
+                tools.forEachIndexed { idx, (id, label) ->
+                    val r = RectF(idx * tw, y, (idx + 1) * tw, y + tbH)
+                    toolbarRects.add(id to r)
+                    val active = (id == "EMOJI" && drawer == Drawer.EMOJI) ||
+                        (id == "CLIP" && drawer == Drawer.CLIPBOARD) ||
+                        (id == "FONT" && drawer == Drawer.FONTS) ||
+                        (id == "SNIP" && drawer == Drawer.SNIPPETS) ||
+                        (id == "LANG" && drawer == Drawer.LANGUAGES) ||
+                        (id == "PRIV" && settings.incognitoMode)
+                    if (active) {
+                        keyPaint.color = theme.accentBg
+                        rectF.set(r.left + dp(4f), r.top + dp(5f), r.right - dp(4f), r.bottom - dp(5f))
+                        canvas.drawRoundRect(rectF, dp(8f), dp(8f), keyPaint)
+                        toolbarTextPaint.color = theme.accentText
+                    } else {
+                        toolbarTextPaint.color = theme.specialKeyText
+                    }
+                    val ty = r.centerY() - (toolbarTextPaint.descent() + toolbarTextPaint.ascent()) / 2f
+                    canvas.drawText(label, r.centerX(), ty, toolbarTextPaint)
                 }
-                val ty = r.centerY() - (toolbarTextPaint.descent() + toolbarTextPaint.ascent()) / 2f
-                canvas.drawText(label, r.centerX(), ty, toolbarTextPaint)
             }
             y += tbH
         }
@@ -610,9 +615,36 @@ class KeyboardView(context: Context) : View(context) {
                         gesturePoints.add(GesturePoint(x, y))
                     }
 
+                    val hitKeyId = hit.key.id
+                    val matchesSettingsLongPress = when (settings.longPressSettingsTarget) {
+                        LongPressSettingsTarget.OFF -> false
+                        LongPressSettingsTarget.ANY -> true
+                        LongPressSettingsTarget.SPACEBAR -> hit.key.action == KeyAction.SPACE
+                        LongPressSettingsTarget.ENTER -> hit.key.action == KeyAction.ENTER
+                    }
+                    if (matchesSettingsLongPress) {
+                        val sr = Runnable {
+                            if (!isGesturing && !spaceDragged && !bsDragged && pressedKey?.id == hitKeyId) {
+                                longPressTriggered = true
+                                gesturePoints.clear()
+                                pressedKey = null
+                                pressedRect = null
+                                listener?.onFeedback(true)
+                                listener?.onOpenSettings()
+                                invalidate()
+                            }
+                        }
+                        settingsLongPressRunnable = sr
+                        handler.postDelayed(sr, settings.longPressSettingsDelayMs.coerceIn(350, 900).toLong())
+                    }
+
                     val sec = hit.key.secondary
-                    if (hit.key.action == KeyAction.CHAR && sec != null && settings.showSecondaryHints) {
-                        val hitKeyId = hit.key.id
+                    if (
+                        hit.key.action == KeyAction.CHAR &&
+                        sec != null &&
+                        settings.showSecondaryHints &&
+                        settings.longPressSettingsTarget != LongPressSettingsTarget.ANY
+                    ) {
                         val r = Runnable {
                             if (!isGesturing && pressedKey?.id == hitKeyId) {
                                 longPressTriggered = true
@@ -636,6 +668,7 @@ class KeyboardView(context: Context) : View(context) {
                 if (k.action == KeyAction.SPACE && settings.spacebarCursorSwipe) {
                     val dx = x - spaceStartX
                     if (abs(dx) >= dp(14f)) {
+                        cancelPendingLongPress()
                         spaceDragged = true
                         listener?.onMoveCursor(if (dx > 0) KeyAction.RIGHT else KeyAction.LEFT)
                         spaceStartX = x
@@ -645,6 +678,7 @@ class KeyboardView(context: Context) : View(context) {
                 if (k.action == KeyAction.BACKSPACE && settings.backspaceWordSwipe) {
                     val dx = x - bsStartX
                     if (dx <= -dp(32f)) {
+                        cancelPendingLongPress()
                         bsDragged = true
                         listener?.onFeedback(true)
                         listener?.onBackspace(true)
@@ -705,9 +739,16 @@ class KeyboardView(context: Context) : View(context) {
         return super.onTouchEvent(event)
     }
 
+    override fun onDetachedFromWindow() {
+        cancelPendingLongPress()
+        super.onDetachedFromWindow()
+    }
+
     private fun cancelPendingLongPress() {
         longPressRunnable?.let { handler.removeCallbacks(it) }
         longPressRunnable = null
+        settingsLongPressRunnable?.let { handler.removeCallbacks(it) }
+        settingsLongPressRunnable = null
     }
 
     private fun handleToolbarAction(id: String) {

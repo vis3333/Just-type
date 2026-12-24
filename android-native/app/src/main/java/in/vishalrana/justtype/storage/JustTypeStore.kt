@@ -26,6 +26,8 @@ class JustTypeStore(context: Context) {
                 showNumberRow = o.optBoolean("showNumberRow", true),
                 showSecondaryHints = o.optBoolean("showSecondaryHints", true),
                 showToolbar = o.optBoolean("showToolbar", true),
+                showToolbarThemeIcon = o.optBoolean("showToolbarThemeIcon", true),
+                showToolbarEmojiIcon = o.optBoolean("showToolbarEmojiIcon", true),
                 showPredictions = o.optBoolean("showPredictions", true),
                 showCursorRow = o.optBoolean("showCursorRow", false),
                 gestureTyping = o.optBoolean("gestureTyping", true),
@@ -41,6 +43,9 @@ class JustTypeStore(context: Context) {
                 hapticMs = o.optInt("hapticMs", 14),
                 keyPopupPreview = o.optBoolean("keyPopupPreview", true),
                 keyHeightDp = o.optDouble("keyHeightDp", 50.0).toFloat(),
+                bottomGesturePaddingDp = o.optInt("bottomGesturePaddingDp", 6).coerceIn(0, 40),
+                longPressSettingsTarget = LongPressSettingsTarget.entries.firstOrNull { it.name == o.optString("longPressSettingsTarget") } ?: LongPressSettingsTarget.OFF,
+                longPressSettingsDelayMs = o.optInt("longPressSettingsDelayMs", 550).coerceIn(350, 900),
                 keyboardMode = KeyboardMode.entries.firstOrNull { it.name == o.optString("keyboardMode") } ?: KeyboardMode.STANDARD,
                 activeFontStyle = FontStyleId.entries.firstOrNull { it.name == o.optString("activeFontStyle") } ?: FontStyleId.NORMAL,
                 incognitoMode = o.optBoolean("incognitoMode", false),
@@ -59,6 +64,8 @@ class JustTypeStore(context: Context) {
             put("showNumberRow", s.showNumberRow)
             put("showSecondaryHints", s.showSecondaryHints)
             put("showToolbar", s.showToolbar)
+            put("showToolbarThemeIcon", s.showToolbarThemeIcon)
+            put("showToolbarEmojiIcon", s.showToolbarEmojiIcon)
             put("showPredictions", s.showPredictions)
             put("showCursorRow", s.showCursorRow)
             put("gestureTyping", s.gestureTyping)
@@ -74,6 +81,9 @@ class JustTypeStore(context: Context) {
             put("hapticMs", s.hapticMs)
             put("keyPopupPreview", s.keyPopupPreview)
             put("keyHeightDp", s.keyHeightDp.toDouble())
+            put("bottomGesturePaddingDp", s.bottomGesturePaddingDp.coerceIn(0, 40))
+            put("longPressSettingsTarget", s.longPressSettingsTarget.name)
+            put("longPressSettingsDelayMs", s.longPressSettingsDelayMs.coerceIn(350, 900))
             put("keyboardMode", s.keyboardMode.name)
             put("activeFontStyle", s.activeFontStyle.name)
             put("incognitoMode", s.incognitoMode)
