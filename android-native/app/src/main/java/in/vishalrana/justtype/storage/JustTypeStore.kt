@@ -318,4 +318,21 @@ class JustTypeStore(context: Context) {
         }
         prefs.edit().putString("dictation_history", arr.toString()).apply()
     }
+
+    fun loadRecentEmojis(): List<String> {
+        val raw = prefs.getString("recent_emojis", null) ?: return EmojiCatalog.defaultRecent
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf { it.isNotEmpty() } }
+                .ifEmpty { EmojiCatalog.defaultRecent }
+        } catch (_: Exception) {
+            EmojiCatalog.defaultRecent
+        }
+    }
+
+    fun saveRecentEmojis(items: List<String>) {
+        val arr = JSONArray()
+        items.distinct().take(48).forEach { arr.put(it) }
+        prefs.edit().putString("recent_emojis", arr.toString()).apply()
+    }
 }

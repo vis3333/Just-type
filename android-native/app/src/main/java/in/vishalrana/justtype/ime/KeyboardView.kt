@@ -41,6 +41,8 @@ class KeyboardView(context: Context) : View(context) {
         fun onToggleSmartCleanup()
         fun onSetFlowTone(tone: FlowTone)
         fun onRewriteBeforeCursor(tone: FlowTone)
+        fun onToggleToolbar()
+        fun onEmojiUsed(emoji: String)
     }
 
     enum class Layer { ALPHA, SYM1, SYM2 }
@@ -57,6 +59,15 @@ class KeyboardView(context: Context) : View(context) {
     private var snippets: List<SnippetItem> = emptyList()
     private var userWords: Map<String, Int> = emptyMap()
     private var personalVocab: List<String> = emptyList()
+    private var recentEmojis: List<String> = EmojiCatalog.defaultRecent
+    private var activeEmojiCategory: String = "smileys"
+    private var emojiScrollY: Float = 0f
+    private var emojiMaxScrollY: Float = 0f
+    private val emojiGridRect = RectF()
+    private var emojiTouchDownY: Float = 0f
+    private var emojiLastY: Float = 0f
+    private var emojiDragging: Boolean = false
+    private var emojiDownValue: String? = null
     private var voiceListening: Boolean = false
     private var voiceStatusText: String = ""
     private var shiftState: Int = 0 // 0=off, 1=once, 2=caps
@@ -120,6 +131,7 @@ class KeyboardView(context: Context) : View(context) {
         personalVocab: List<String> = emptyList(),
         voiceListening: Boolean = false,
         voiceStatusText: String = "",
+        recentEmojis: List<String> = EmojiCatalog.defaultRecent,
     ) {
         this.theme = theme
         this.layout = layout
@@ -132,6 +144,7 @@ class KeyboardView(context: Context) : View(context) {
         this.personalVocab = personalVocab
         this.voiceListening = voiceListening
         this.voiceStatusText = voiceStatusText
+        this.recentEmojis = recentEmojis
         this.shiftState = shiftState
         val measureKey = computeMeasureKey()
         if (measureKey != lastMeasureKey) {
@@ -218,12 +231,13 @@ class KeyboardView(context: Context) : View(context) {
         val keyH = dp(settings.keyHeightDp)
         val toolbarH = if (settings.showToolbar) dp(40f) else 0f
         val predH = if (settings.showPredictions && drawer == Drawer.NONE) dp(36f) else 0f
-        val drawerH = if (drawer != Drawer.NONE) dp(132f) else 0f
+        val drawerH = if (drawer != Drawer.NONE && drawer != Drawer.EMOJI) dp(132f) else 0f
         val numH = if (settings.showNumberRow && layer == Layer.ALPHA) dp(settings.keyHeightDp * 0.78f) + gap else 0f
         val curH = if (settings.showCursorRow) dp(34f) + gap else 0f
         val rowsH = rows.size * keyH + max(0, rows.size - 1) * gap
         val bottomPad = dp(12f + settings.bottomGesturePaddingDp.coerceIn(0, 40).toFloat())
-        val totalH = (toolbarH + predH + drawerH + numH + curH + rowsH + bottomPad).toInt()
+        val emojiTopH = if (drawer == Drawer.EMOJI) dp(36f) else 0f
+        val totalH = (toolbarH + predH + drawerH + emojiTopH + numH + curH + rowsH + bottomPad).toInt()
         setMeasuredDimension(w, totalH)
     }
 
@@ -296,16 +310,33 @@ class KeyboardView(context: Context) : View(context) {
             y += tbH
         }
 
-        // 2. Prediction strip
+        // 2. Prediction strip (with compact toolbar toggle button right next to suggestions)
         if (settings.showPredictions && drawer == Drawer.NONE) {
             val pH = dp(36f)
             bgPaint.color = theme.toolbarBg
             canvas.drawRect(0f, y, w, y + pH, bgPaint)
+
+            val toggleW = dp(38f)
+            val toggleRect = RectF(0f, y, toggleW, y + pH)
+            toolbarRects.add("TOGGLE_TB" to toggleRect)
+            toolbarTextPaint.textSize = dp(15f)
+            toolbarTextPaint.isFakeBoldText = true
+            toolbarTextPaint.color = if (settings.showToolbar) theme.accentBg else theme.specialKeyText
+            val toggleLabel = if (settings.showToolbar) "⌃" else "⌄"
+            val tty = toggleRect.centerY() - (toolbarTextPaint.descent() + toolbarTextPaint.ascent()) / 2f
+            canvas.drawText(toggleLabel, toggleRect.centerX(), tty, toolbarTextPaint)
+            toolbarTextPaint.isFakeBoldText = false
+
+            // Subtle divider between toolbar toggle and suggestion words
+            bgPaint.color = if (theme.isDark) Color.argb(40, 255, 255, 255) else Color.argb(30, 15, 23, 42)
+            canvas.drawRect(toggleW - dp(0.75f), y + dp(8f), toggleW + dp(0.75f), y + pH - dp(8f), bgPaint)
+
             val items = if (predictions.isNotEmpty()) predictions.take(4) else listOf(langPack.nativeName)
-            val pw = w / items.size
+            val availPredW = w - toggleW
+            val pw = availPredW / items.size
             toolbarTextPaint.textSize = dp(13.5f)
             items.forEachIndexed { idx, word ->
-                val r = RectF(idx * pw, y, (idx + 1) * pw, y + pH)
+                val r = RectF(toggleW + idx * pw, y, toggleW + (idx + 1) * pw, y + pH)
                 predRects.add(word to r)
                 toolbarTextPaint.color = if (idx == 0) theme.keyText else theme.keySecondaryText
                 toolbarTextPaint.isFakeBoldText = idx == 0
@@ -316,7 +347,15 @@ class KeyboardView(context: Context) : View(context) {
             y += pH
         }
 
-        // 3. Inline Drawer (Emoji / Clipboard / Fonts / Snippets / Languages)
+        // 3. Full-Area Emoji Picker (replaces the keyboard alphabet area like Gboard / Samsung)
+        if (drawer == Drawer.EMOJI) {
+            val bottomPad = dp(12f + settings.bottomGesturePaddingDp.coerceIn(0, 40).toFloat())
+            val panelH = max(dp(180f), h - y - bottomPad)
+            drawFullEmojiPicker(canvas, y, w, panelH, radius)
+            return
+        }
+
+        // 4. Inline Drawer (Voice / Clipboard / Fonts / Snippets / Languages)
         if (drawer != Drawer.NONE) {
             val dH = dp(132f)
             bgPaint.color = theme.toolbarBg
@@ -430,26 +469,107 @@ class KeyboardView(context: Context) : View(context) {
         }
     }
 
+    private fun drawFullEmojiPicker(canvas: Canvas, yStart: Float, w: Float, h: Float, radius: Float) {
+        val catH = dp(38f)
+        val bottomBarH = dp(42f)
+        val gridTop = yStart + catH
+        val gridBottom = max(gridTop + dp(40f), yStart + h - bottomBarH)
+        val gridH = gridBottom - gridTop
+        emojiGridRect.set(0f, gridTop, w, gridBottom)
+
+        // Category icon strip
+        bgPaint.color = theme.toolbarBg
+        canvas.drawRect(0f, yStart, w, gridTop, bgPaint)
+        val cats = EmojiCatalog.categories
+        val cw = w / cats.size
+        toolbarTextPaint.textSize = dp(17f)
+        cats.forEachIndexed { idx, cat ->
+            val r = RectF(idx * cw, yStart, (idx + 1) * cw, gridTop)
+            drawerRects.add(("EMOJI_CAT" to cat.id) to r)
+            val active = activeEmojiCategory == cat.id
+            if (active) {
+                keyPaint.color = theme.accentBg
+                rectF.set(r.left + dp(8f), r.bottom - dp(3f), r.right - dp(8f), r.bottom)
+                canvas.drawRoundRect(rectF, dp(2f), dp(2f), keyPaint)
+            }
+            toolbarTextPaint.alpha = if (active) 255 else 155
+            val ty = r.centerY() - (toolbarTextPaint.descent() + toolbarTextPaint.ascent()) / 2f
+            canvas.drawText(cat.icon, r.centerX(), ty, toolbarTextPaint)
+        }
+        toolbarTextPaint.alpha = 255
+
+        // Scrollable emoji grid inside alphabet area
+        val emojis = EmojiCatalog.emojisFor(activeEmojiCategory, recentEmojis)
+        val pad = dp(6f)
+        val cols = 8
+        val cellW = (w - pad * 2) / cols
+        val cellH = dp(42f)
+        val totalRows = (emojis.size + cols - 1) / cols
+        val contentH = totalRows * cellH + pad * 2
+        emojiMaxScrollY = max(0f, contentH - gridH)
+        emojiScrollY = emojiScrollY.coerceIn(0f, emojiMaxScrollY)
+
+        canvas.save()
+        canvas.clipRect(0f, gridTop, w, gridBottom)
+        textPaint.textSize = dp(24f)
+        emojis.forEachIndexed { idx, emo ->
+            val rIdx = idx / cols
+            val cIdx = idx % cols
+            val top = gridTop + pad + rIdx * cellH - emojiScrollY
+            val bottom = top + cellH
+            if (bottom < gridTop || top > gridBottom) return@forEachIndexed
+            val left = pad + cIdx * cellW
+            val right = left + cellW
+            val rect = RectF(left, max(gridTop, top), right, min(gridBottom, bottom))
+            drawerRects.add(("EMOJI_PICK" to emo) to rect)
+            val cy = (top + bottom) / 2f
+            val ty = cy - (textPaint.descent() + textPaint.ascent()) / 2f
+            canvas.drawText(emo, (left + right) / 2f, ty, textPaint)
+        }
+
+        // Scrollbar indicator thumb when list overflows
+        if (emojiMaxScrollY > 4f) {
+            val thumbH = max(dp(24f), gridH * (gridH / contentH))
+            val thumbTop = gridTop + (gridH - thumbH) * (emojiScrollY / emojiMaxScrollY)
+            keyPaint.color = if (theme.isDark) Color.argb(95, 255, 255, 255) else Color.argb(75, 15, 23, 42)
+            rectF.set(w - dp(4f), thumbTop + dp(2f), w - dp(1.5f), thumbTop + thumbH - dp(2f))
+            canvas.drawRoundRect(rectF, dp(2f), dp(2f), keyPaint)
+        }
+        canvas.restore()
+
+        // Bottom bar: ABC | Category Label | Backspace
+        bgPaint.color = theme.toolbarBg
+        canvas.drawRect(0f, gridBottom, w, gridBottom + bottomBarH, bgPaint)
+
+        val abcRect = RectF(dp(6f), gridBottom + dp(5f), dp(74f), gridBottom + bottomBarH - dp(5f))
+        drawerRects.add(("EMOJI_ABC" to "") to abcRect)
+        keyPaint.color = theme.specialKeyBg
+        canvas.drawRoundRect(abcRect, radius, radius, keyPaint)
+        textPaint.color = theme.specialKeyText
+        textPaint.textSize = dp(13.5f)
+        val abcTy = abcRect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText("ABC", abcRect.centerX(), abcTy, textPaint)
+
+        val activeCat = EmojiCatalog.categories.firstOrNull { it.id == activeEmojiCategory }
+        textPaint.color = theme.keySecondaryText
+        textPaint.textSize = dp(12f)
+        val infoTy = (gridBottom + bottomBarH / 2f) - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText("${activeCat?.label ?: "Emoji"} · ${emojis.size}", w / 2f, infoTy, textPaint)
+
+        val bsRect = RectF(w - dp(70f), gridBottom + dp(5f), w - dp(6f), gridBottom + bottomBarH - dp(5f))
+        drawerRects.add(("EMOJI_BS" to "") to bsRect)
+        keyPaint.color = theme.specialKeyBg
+        canvas.drawRoundRect(bsRect, radius, radius, keyPaint)
+        textPaint.color = theme.specialKeyText
+        textPaint.textSize = dp(18f)
+        val bsTy = bsRect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText("⌫", bsRect.centerX(), bsTy, textPaint)
+    }
+
     private fun drawDrawerContent(canvas: Canvas, yStart: Float, w: Float, h: Float, radius: Float) {
         val pad = dp(6f)
         when (drawer) {
-            Drawer.EMOJI -> {
-                val cols = 8
-                val rows = 3
-                val cellW = (w - pad * 2) / cols
-                val cellH = (h - pad * 2) / rows
-                textPaint.textSize = dp(20f)
-                FancyFonts.quickEmojis.take(cols * rows).forEachIndexed { idx, emo ->
-                    val r = idx / cols
-                    val c = idx % cols
-                    val rect = RectF(pad + c * cellW, yStart + pad + r * cellH, pad + (c + 1) * cellW - dp(3f), yStart + pad + (r + 1) * cellH - dp(3f))
-                    drawerRects.add(("INSERT" to emo) to rect)
-                    keyPaint.color = theme.keyBg
-                    canvas.drawRoundRect(rect, dp(7f), dp(7f), keyPaint)
-                    val ty = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
-                    canvas.drawText(emo, rect.centerX(), ty, textPaint)
-                }
-            }
+            Drawer.EMOJI -> Unit
             Drawer.VOICE -> {
                 val gap = dp(4f)
                 val topH = dp(38f)
@@ -687,11 +807,31 @@ class KeyboardView(context: Context) : View(context) {
             return
         }
 
+        // Emoji grid touch-down: allow vertical scrolling OR tap-to-insert on lift
+        if (drawer == Drawer.EMOJI && emojiGridRect.contains(x, y)) {
+            emojiTouchDownY = y
+            emojiLastY = y
+            emojiDragging = false
+            emojiDownValue = drawerRects.firstOrNull { it.first.first == "EMOJI_PICK" && it.second.contains(x, y) }?.first?.second
+            return
+        }
+
         // Drawer hit
         drawerRects.firstOrNull { it.second.contains(x, y) }?.let { (pair, _) ->
             listener?.onFeedback(false)
             when (pair.first) {
                 "INSERT" -> listener?.onInsertText(pair.second, false)
+                "EMOJI_CAT" -> {
+                    activeEmojiCategory = pair.second
+                    emojiScrollY = 0f
+                }
+                "EMOJI_ABC" -> {
+                    drawer = Drawer.NONE
+                    emojiScrollY = 0f
+                }
+                "EMOJI_BS" -> {
+                    listener?.onBackspace(false)
+                }
                 "FONT" -> {
                     listener?.onSetFontStyle(FontStyleId.valueOf(pair.second))
                     drawer = Drawer.NONE
@@ -801,11 +941,21 @@ class KeyboardView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_MOVE -> {
-                val k = pressedKey ?: return true
                 val idx = event.findPointerIndex(activePointerId)
                 if (idx < 0) return true
                 val x = event.getX(idx)
                 val y = event.getY(idx)
+                if (drawer == Drawer.EMOJI && (emojiDownValue != null || emojiDragging)) {
+                    val dy = emojiLastY - y
+                    emojiLastY = y
+                    if (abs(y - emojiTouchDownY) > dp(8f)) emojiDragging = true
+                    if (emojiDragging && emojiMaxScrollY > 0f) {
+                        emojiScrollY = (emojiScrollY + dy).coerceIn(0f, emojiMaxScrollY)
+                        invalidate()
+                    }
+                    return true
+                }
+                val k = pressedKey ?: return true
                 if (k.action == KeyAction.SPACE && settings.spacebarCursorSwipe) {
                     val dx = x - spaceStartX
                     if (abs(dx) >= dp(14f)) {
@@ -866,6 +1016,18 @@ class KeyboardView(context: Context) : View(context) {
     private fun finishActivePointer() {
         cancelPendingLongPress()
         activePointerId = MotionEvent.INVALID_POINTER_ID
+        if (drawer == Drawer.EMOJI && (emojiDownValue != null || emojiDragging)) {
+            val pick = emojiDownValue
+            val wasDrag = emojiDragging
+            emojiDownValue = null
+            emojiDragging = false
+            if (!wasDrag && pick != null) {
+                listener?.onFeedback(false)
+                listener?.onInsertText(pick, false)
+                listener?.onEmojiUsed(pick)
+            }
+            return
+        }
         val k = pressedKey
         pressedKey = null
         pressedRect = null
@@ -909,7 +1071,11 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun handleToolbarAction(id: String) {
         when (id) {
-            "EMOJI" -> drawer = if (drawer == Drawer.EMOJI) Drawer.NONE else Drawer.EMOJI
+            "TOGGLE_TB" -> listener?.onToggleToolbar()
+            "EMOJI" -> {
+                drawer = if (drawer == Drawer.EMOJI) Drawer.NONE else Drawer.EMOJI
+                emojiScrollY = 0f
+            }
             "VOICE" -> drawer = if (drawer == Drawer.VOICE) Drawer.NONE else Drawer.VOICE
             "CLIP" -> drawer = if (drawer == Drawer.CLIPBOARD) Drawer.NONE else Drawer.CLIPBOARD
             "FONT" -> drawer = if (drawer == Drawer.FONTS) Drawer.NONE else Drawer.FONTS
@@ -919,6 +1085,7 @@ class KeyboardView(context: Context) : View(context) {
             "HAND" -> listener?.onToggleOneHand()
             "PRIV" -> listener?.onToggleIncognito()
         }
+        lastMeasureKey = computeMeasureKey()
         requestLayout()
         invalidate()
     }

@@ -80,6 +80,16 @@ class OnlineSuggestionEngine(context: Context) {
                     val encPrev = URLEncoder.encode(prev, "UTF-8")
                     results.addAll(queryWordList("https://api.datamuse.com/words?lc=$encPrev&max=5"))
                 }
+                if (results.size < 3) {
+                    val q = when {
+                        hasPrev && hasCur -> "$prev $cur"
+                        hasCur -> cur
+                        else -> "$prev "
+                    }
+                    for (w in queryGoogleSuggest(q, prev, cur)) {
+                        if (results.none { it.equals(w, ignoreCase = true) }) results.add(w)
+                    }
+                }
 
                 val clean = results
                     .map { it.trim() }
@@ -158,6 +168,57 @@ class OnlineSuggestionEngine(context: Context) {
                     if (word.isNotEmpty()) add(word)
                 }
             }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun queryGoogleSuggest(query: String, prev: String, cur: String): List<String> {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val urlString = "https://suggestqueries.google.com/complete/search?client=firefox&q=$enc"
+        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 1400
+            readTimeout = 1600
+            useCaches = true
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "JustTypeKeyboard/1.0")
+        }
+        return try {
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) return emptyList()
+            val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
+                val sb = StringBuilder()
+                val buf = CharArray(1024)
+                var total = 0
+                while (total < 16_384) {
+                    val read = reader.read(buf)
+                    if (read == -1) break
+                    sb.append(buf, 0, read)
+                    total += read
+                }
+                sb.toString()
+            }
+            val outer = JSONArray(body)
+            val list = outer.optJSONArray(1) ?: return emptyList()
+            val out = mutableListOf<String>()
+            val prefix = if (prev.isNotEmpty() && cur.isNotEmpty()) "$prev $cur" else if (prev.isNotEmpty()) "$prev " else cur
+            for (i in 0 until list.length()) {
+                val phrase = list.optString(i).trim().lowercase()
+                if (!phrase.startsWith(prefix.lowercase())) continue
+                val tokens = phrase.split(Regex("\\s+"))
+                val candidate = if (cur.isEmpty() && prev.isNotEmpty() && tokens.size >= 2) {
+                    tokens[1]
+                } else if (cur.isNotEmpty() && prev.isNotEmpty() && tokens.size >= 2) {
+                    tokens[1]
+                } else {
+                    tokens.firstOrNull().orEmpty()
+                }
+                if (safeWordRegex.matches(candidate) && out.none { it.equals(candidate, ignoreCase = true) }) {
+                    out.add(candidate)
+                }
+                if (out.size >= 4) break
+            }
+            out
         } finally {
             conn.disconnect()
         }

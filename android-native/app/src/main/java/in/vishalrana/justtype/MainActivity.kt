@@ -1312,7 +1312,7 @@ private fun SettingsTab(
                     ToggleRow("Online smart suggestions", settings.onlineSuggestionsEnabled) { onUpdate(settings.copy(onlineSuggestionsEnabled = it)) }
                     ToggleRow("Online voice accuracy", settings.onlineVoiceEnabled) { onUpdate(settings.copy(onlineVoiceEnabled = it)) }
                     Text(
-                        "Fetches cached HTTPS word completions & next-word predictions when connected (English & Hinglish), with instant local fallback offline. Automatically paused in Incognito and password fields.",
+                        "Combines an open-source English frequency dictionary & bigrams (instant offline) with Datamuse (WordNet/Google Ngrams) and Google Suggest HTTPS autocomplete when connected. Paused in Incognito and password fields.",
                         fontSize = 11.sp,
                         color = Color(0xFF64748B),
                     )

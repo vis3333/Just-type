@@ -10,27 +10,9 @@ object Languages {
         "n" to "!", "m" to "?",
     )
 
-    private val enDict = listOf(
-        "the", "be", "to", "of", "and", "a", "in", "that", "have", "it", "for", "not", "on", "with",
-        "as", "you", "do", "at", "this", "but", "his", "by", "from", "they", "we", "say", "her", "she",
-        "or", "an", "will", "my", "one", "all", "would", "there", "their", "what", "so", "up", "out",
-        "if", "about", "who", "get", "which", "go", "me", "when", "make", "can", "like", "time", "no",
-        "just", "type", "know", "take", "people", "into", "year", "your", "good", "some", "could",
-        "see", "other", "than", "then", "now", "look", "only", "come", "its", "over", "think", "also",
-        "back", "after", "use", "two", "how", "our", "work", "first", "well", "way", "even", "new",
-        "want", "because", "any", "these", "give", "day", "most", "us", "hello", "hey", "hi", "thanks",
-        "thank", "please", "sorry", "great", "awesome", "amazing", "keyboard", "typing", "fast",
-        "smooth", "offline", "privacy", "private", "secure", "custom", "theme", "themes", "layout",
-        "layouts", "gesture", "swipe", "glide", "india", "indian", "vishal", "rana", "made", "app",
-        "phone", "mobile", "android", "message", "send", "today", "tomorrow", "morning", "evening",
-        "night", "happy", "love", "friend", "friends", "family", "home", "office", "meeting", "call",
-        "later", "soon", "ready", "right", "left", "smart", "quick", "speed", "zero", "lag", "clean",
-        "modern", "simple", "best", "free", "open", "save", "copy", "paste", "delete", "search", "share",
-        "build", "create", "design", "style", "font", "emoji", "language", "hindi", "english",
-        "world", "beautiful", "perfect", "really", "always", "never", "maybe", "where", "while",
-        "project", "update", "review", "check", "done", "wait", "coming", "reaching", "minutes",
-        "chai", "coffee", "water", "music", "video", "photo", "travel", "food", "code", "developer",
-    )
+    private val enDict = (listOf(
+        "just", "type", "vishal", "rana", "hinglish", "keyboard", "india", "indian", "chai",
+    ) + OpenEnglishCorpus.words).distinct()
 
     val hinglishToDevanagari = mapOf(
         "namaste" to "नमस्ते", "bhai" to "भाई", "yaar" to "यार", "dost" to "दोस्त",
@@ -70,14 +52,7 @@ object Languages {
             ),
             secondaryHints = enHints,
             dictionary = enDict,
-            bigrams = mapOf(
-                "just" to listOf("type", "now", "checking"),
-                "good" to listOf("morning", "night", "evening"),
-                "thank" to listOf("you", "so", "everyone"),
-                "made" to listOf("in", "with", "by"),
-                "in" to listOf("india", "the", "time"),
-                "vishal" to listOf("rana"),
-            ),
+            bigrams = OpenEnglishCorpus.bigrams,
         ),
         LanguagePack(
             id = "hinglish", name = "Hinglish", nativeName = "Hinglish", shortCode = "HL", spaceLabel = "Hinglish",

@@ -37,6 +37,7 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
     private var snippets: List<SnippetItem> = emptyList()
     private var userWords: MutableMap<String, Int> = mutableMapOf()
     private var personalVocab: List<String> = emptyList()
+    private var recentEmojis: List<String> = EmojiCatalog.defaultRecent
     private var dictationHistory: List<DictationEntry> = emptyList()
     private var activeTheme: KeyboardTheme = BuiltInThemes.all.first()
     private var activeLayout: CustomLayout = BuiltInLayouts.all.first()
@@ -124,6 +125,7 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
         snippets = store.loadSnippets()
         userWords = store.loadUserWords().toMutableMap()
         personalVocab = store.loadPersonalVocab()
+        recentEmojis = store.loadRecentEmojis()
         dictationHistory = store.loadDictationHistory()
         syncCaches()
     }
@@ -200,7 +202,7 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
         val effectiveSettings = if (isPasswordField) settings.copy(incognitoMode = true, showPredictions = false) else settings
         if (isPasswordField || !settings.showPredictions) {
             currentPreds = emptyList()
-            kv.updateState(activeTheme, activeLayout, effectiveSettings, emptyList(), clips, snippets, userWords, shiftState, personalVocab, voiceListening, voiceStatusText)
+            kv.updateState(activeTheme, activeLayout, effectiveSettings, emptyList(), clips, snippets, userWords, shiftState, personalVocab, voiceListening, voiceStatusText, recentEmojis)
             onlineFetchRunnable?.let { uiHandler.removeCallbacks(it) }
             onlineSuggestions.cancelPending()
             return
@@ -224,7 +226,7 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
         }
 
         currentPreds = mergePredictions(localPreds, onlineMatches, curWord)
-        kv.updateState(activeTheme, activeLayout, effectiveSettings, currentPreds, clips, snippets, userWords, shiftState, personalVocab, voiceListening, voiceStatusText)
+        kv.updateState(activeTheme, activeLayout, effectiveSettings, currentPreds, clips, snippets, userWords, shiftState, personalVocab, voiceListening, voiceStatusText, recentEmojis)
 
         onlineFetchRunnable?.let { uiHandler.removeCallbacks(it) }
         if (!allowOnline) {
@@ -255,6 +257,7 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
                             personalVocab,
                             voiceListening,
                             voiceStatusText,
+                            recentEmojis,
                         )
                     }
                 }
@@ -438,6 +441,19 @@ class JustTypeInputMethodService : InputMethodService(), KeyboardView.Listener {
         settings = settings.copy(incognitoMode = !settings.incognitoMode)
         store.saveSettings(settings)
         refreshView()
+    }
+
+    override fun onToggleToolbar() {
+        settings = settings.copy(showToolbar = !settings.showToolbar)
+        store.saveSettings(settings)
+        refreshView()
+    }
+
+    override fun onEmojiUsed(emoji: String) {
+        if (settings.incognitoMode || isPasswordField) return
+        val next = (listOf(emoji) + recentEmojis.filterNot { it == emoji }).take(48)
+        recentEmojis = next
+        ioExecutor.execute { store.saveRecentEmojis(next) }
     }
 
     override fun onSetFontStyle(style: FontStyleId) {
