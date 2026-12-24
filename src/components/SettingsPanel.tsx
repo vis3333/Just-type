@@ -61,7 +61,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       appId: 'in.vishalrana.justtype',
       appName: 'Just Type',
       webDir: 'dist',
-      bundledWebRuntime: false,
       android: {
         allowMixedContent: false,
         backgroundColor: '#0f172a',
@@ -321,11 +320,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           </div>
         </div>
         <pre className="p-3.5 rounded-xl bg-slate-950 text-slate-200 text-xs font-mono overflow-x-auto leading-relaxed">
-{`npm install && npm run build
-npm install @capacitor/core @capacitor/cli @capacitor/android
+{`npm install --legacy-peer-deps && npm run build
+npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
 npx cap add android && npx cap sync android
-cd android && ./gradlew assembleDebug
-# Output: android/app/build/outputs/apk/debug/app-debug.apk`}
+cd android && ./gradlew assembleDebug --no-daemon
+# Requires Node 22+ & JDK 21+ -> android/app/build/outputs/apk/debug/app-debug.apk`}
         </pre>
       </section>
 
