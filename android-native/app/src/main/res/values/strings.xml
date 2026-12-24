@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Just Type</string>
+    <string name="ime_name">Just Type Keyboard</string>
+    <string name="subtype_en">English (India)</string>
+    <string name="subtype_hi">हिन्दी (Hindi)</string>
+    <string name="subtype_pa">ਪੰਜਾਬੀ (Punjabi)</string>
+    <string name="subtype_mr">मराठी (Marathi)</string>
+    <string name="subtype_ta">தமிழ் (Tamil)</string>
+    <string name="subtype_te">తెలుగు (Telugu)</string>
+    <string name="subtype_bn">বাংলা (Bengali)</string>
+    <string name="subtype_gu">ગુજરાતી (Gujarati)</string>
+    <string name="subtype_es">Español (Spanish)</string>
+    <string name="subtype_fr">Français (French)</string>
+    <string name="subtype_de">Deutsch (German)</string>
+    <string name="subtype_ar">العربية (Arabic)</string>
+</resources>

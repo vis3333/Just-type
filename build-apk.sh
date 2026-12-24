@@ -1,24 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds an Android debug APK for Just Type and copies it to ./just-type.apk
-# Requirements: Node.js 22+, JDK 21+, Android SDK (ANDROID_HOME set)
+# Builds the TRUE NATIVE Android Keyboard APK (Kotlin + InputMethodService + Compose)
+# Output: ./just-type.apk
+# Requirements: JDK 21+, Android SDK (ANDROID_HOME set), Gradle 8.10+ (or Android Studio)
 
-echo "1/4 Building web bundle..."
-npm install --legacy-peer-deps
-npm run build
+cd android-native
 
-echo "2/4 Preparing Capacitor 7 Android project..."
-npm install --legacy-peer-deps --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
-if [ ! -d "android" ]; then
-  npx cap add android
+SDK_PATH="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [ -n "$SDK_PATH" ]; then
+  echo "sdk.dir=$SDK_PATH" > local.properties
 fi
-npx cap sync android
 
-echo "3/4 Compiling APK with Gradle..."
-chmod +x android/gradlew
-(cd android && ./gradlew assembleDebug --no-daemon)
+if [ -x "./gradlew" ]; then
+  ./gradlew assembleDebug --no-daemon
+else
+  gradle assembleDebug --no-daemon
+fi
 
-echo "4/4 Copying APK to root folder..."
-cp android/app/build/outputs/apk/debug/app-debug.apk ./just-type.apk
-echo "Done: $(pwd)/just-type.apk"
+cp app/build/outputs/apk/debug/app-debug.apk ../just-type.apk
+echo "Done: $(cd .. && pwd)/just-type.apk"
