@@ -664,7 +664,7 @@ class KeyboardView(context: Context) : View(context) {
                         }
                         if (total >= dp(24f)) {
                             isGesturing = true
-                            cancelLongPress()
+                            cancelPendingLongPress()
                         }
                         invalidate()
                     }
@@ -673,7 +673,7 @@ class KeyboardView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                cancelLongPress()
+                cancelPendingLongPress()
                 val k = pressedKey
                 pressedKey = null
                 pressedRect = null
@@ -705,7 +705,7 @@ class KeyboardView(context: Context) : View(context) {
         return super.onTouchEvent(event)
     }
 
-    private fun cancelLongPress() {
+    private fun cancelPendingLongPress() {
         longPressRunnable?.let { handler.removeCallbacks(it) }
         longPressRunnable = null
     }
